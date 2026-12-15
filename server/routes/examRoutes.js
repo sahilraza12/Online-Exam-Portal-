@@ -59,7 +59,7 @@ router.post('/create', protect, adminOnly, async (req, res) => {
       createdBy: req.user._id,
     });
 
-    // Send schedule email ONLY to selected students (with rollNo for login credentials)
+    // Send schedule email in background (prevents 30s Axios timeout)
     const targetStudents = await User.find({
       _id: { $in: selectedIds },
       role: 'student',
@@ -67,13 +67,10 @@ router.post('/create', protect, adminOnly, async (req, res) => {
 
     let mailStatus = '';
     if (targetStudents.length > 0 && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      try {
-        await sendExamScheduleEmail(targetStudents, exam);
-        mailStatus = ` & invite emails sent to ${targetStudents.length} selected students!`;
-      } catch (err) {
-        console.error('Exam Schedule Email Error:', err.message);
-        mailStatus = ` (Exam published, but invite emails could not be sent: ${err.message})`;
-      }
+      sendExamScheduleEmail(targetStudents, exam).catch((err) => {
+        console.error('Background Exam Schedule Email Error:', err.message);
+      });
+      mailStatus = ` & invite emails queued for ${targetStudents.length} selected students!`;
     } else if (targetStudents.length > 0) {
       mailStatus = ' (Exam published, but invite emails were not sent because email delivery is not configured.)';
     } else {
@@ -89,7 +86,7 @@ router.post('/create', protect, adminOnly, async (req, res) => {
   }
 });
 
-// 2. Manual Route: Send / Resend Exam Schedule Emails ONLY to Assigned Students
+// 2. Manual Route: Send / Resend Exam Schedule Emails ONLY to Assigned Students (Background)
 router.post('/:examId/send-invites', protect, adminOnly, async (req, res) => {
   try {
     const exam = await Exam.findById(req.params.examId);
@@ -105,8 +102,17 @@ router.post('/:examId/send-invites', protect, adminOnly, async (req, res) => {
       return res.status(400).json({ message: 'No assigned students found for this exam' });
     }
 
-    await sendExamScheduleEmail(students, exam);
-    res.json({ message: `Exam schedule & login instructions sent to ${students.length} assigned students!` });
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+      return res.status(400).json({ message: 'Email delivery is not configured on server' });
+    }
+
+    sendExamScheduleEmail(students, exam).catch((err) => {
+      console.error('Background Resend Invite Error:', err.message);
+    });
+
+    res.json({
+      message: `Exam schedule & login instructions queued for ${students.length} assigned students!`,
+    });
   } catch (error) {
     res.status(500).json({ message: 'Failed to send invite emails', error: error.message });
   }

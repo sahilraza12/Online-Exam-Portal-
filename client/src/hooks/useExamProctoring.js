@@ -14,6 +14,8 @@ export default function useExamProctoring({
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
 
   const lastViolationTime = useRef(0);
+  const examStartTime = useRef(0);
+  const blurTimeoutRef = useRef(null);
 
   const enterFullscreen = useCallback(async () => {
     try {
@@ -31,7 +33,9 @@ export default function useExamProctoring({
       if (!isExamActive) return;
 
       const now = Date.now();
-      if (now - lastViolationTime.current < 1500) return;
+      // Ignore false triggers during initial 3-second fullscreen/camera setup
+      if (now - examStartTime.current < 3000) return;
+      if (now - lastViolationTime.current < 2000) return;
       lastViolationTime.current = now;
 
       setWarningBanner(reason);
@@ -61,14 +65,34 @@ export default function useExamProctoring({
   useEffect(() => {
     if (!isExamActive) return;
 
+    examStartTime.current = Date.now();
+
+    const clearBlurTimer = () => {
+      if (blurTimeoutRef.current) {
+        clearTimeout(blurTimeoutRef.current);
+        blurTimeoutRef.current = null;
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        clearBlurTimer();
         recordViolation('Switched browser tab or minimized window');
       }
     };
 
     const handleWindowBlur = () => {
-      recordViolation('Window focus lost (Alt+Tab or external app clicked)');
+      clearBlurTimer();
+      // Wait 2 seconds before logging focus loss to prevent false warnings from brief popups/notifications
+      blurTimeoutRef.current = setTimeout(() => {
+        if (!document.hasFocus() && !document.hidden) {
+          recordViolation('Window focus lost (Alt+Tab or external app clicked)');
+        }
+      }, 2000);
+    };
+
+    const handleWindowFocus = () => {
+      clearBlurTimer();
     };
 
     const handleFullscreenChange = () => {
@@ -94,6 +118,7 @@ export default function useExamProctoring({
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('contextmenu', preventMouseActions);
     document.addEventListener('copy', preventMouseActions);
@@ -101,8 +126,10 @@ export default function useExamProctoring({
     document.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      clearBlurTimer();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('contextmenu', preventMouseActions);
       document.removeEventListener('copy', preventMouseActions);
