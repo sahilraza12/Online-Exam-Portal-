@@ -72,8 +72,12 @@ router.post('/create', protect, adminOnly, async (req, res) => {
         mailStatus = ` & invite emails sent to ${targetStudents.length} selected students!`;
       } catch (err) {
         console.error('Exam Schedule Email Error:', err.message);
-        mailStatus = ` (Email warning: ${err.message})`;
+        mailStatus = ` (Exam published, but invite emails could not be sent: ${err.message})`;
       }
+    } else if (targetStudents.length > 0) {
+      mailStatus = ' (Exam published, but invite emails were not sent because email delivery is not configured.)';
+    } else {
+      mailStatus = ' (Exam published, but no assigned student accounts were found, so no invite emails were sent.)';
     }
 
     res.status(201).json({

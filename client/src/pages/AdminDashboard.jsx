@@ -39,6 +39,7 @@ export default function AdminDashboard() {
   const [assignSearch, setAssignSearch] = useState('');
   const [bulkStatus, setBulkStatus] = useState('');
   const [sendingMail, setSendingMail] = useState(false);
+  const [savingExam, setSavingExam] = useState(false);
 
   // Single Student Manual Entry State
   const [singleStudent, setSingleStudent] = useState({
@@ -465,12 +466,14 @@ export default function AdminDashboard() {
 
   const handleSaveExam = async (e) => {
     e.preventDefault();
+    if (savingExam) return;
     if (assignedStudents.length === 0) {
       alert('Please select at least 1 student from the Assigned Candidates list below.');
       return;
     }
 
     try {
+      setSavingExam(true);
       // Convert browser local time (IST) to exact UTC ISO string so Render server never shifts hours
       const startISO = new Date(scheduledStartTime).toISOString();
       const endISO = new Date(scheduledEndTime).toISOString();
@@ -504,7 +507,15 @@ export default function AdminDashboard() {
       setActiveTab('monitor');
       fetchExams();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving exam');
+      const message = err.response?.data?.message;
+      const details = err.response?.data?.error;
+      alert(
+        message
+          ? [message, details].filter(Boolean).join(': ')
+          : err.message || 'Could not reach the server. Please try again.'
+      );
+    } finally {
+      setSavingExam(false);
     }
   };
 
@@ -523,7 +534,13 @@ export default function AdminDashboard() {
       const { data } = await api.post(`/exams/${selectedExam._id}/send-invites`);
       alert(data.message);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to send schedule emails');
+      const message = err.response?.data?.message;
+      const details = err.response?.data?.error;
+      alert(
+        message
+          ? [message, details].filter(Boolean).join(': ')
+          : err.message || 'Could not reach the server. Please try again.'
+      );
     } finally {
       setSendingMail(false);
     }
@@ -1224,11 +1241,14 @@ export default function AdminDashboard() {
 
             <button
               type="submit"
-              className="bg-emerald-600 hover:bg-emerald-500 px-6 py-2.5 rounded-lg font-semibold text-sm cursor-pointer"
+              disabled={savingExam}
+              className="bg-emerald-600 hover:bg-emerald-500 px-6 py-2.5 rounded-lg font-semibold text-sm cursor-pointer disabled:cursor-wait disabled:opacity-60"
             >
-              {activeTab === 'edit'
-                ? `Save Updated Exam (${assignedStudents.length} Students)`
-                : `Publish & Send Invites to ${assignedStudents.length} Selected Students`}
+              {savingExam
+                ? 'Publishing Exam...'
+                : activeTab === 'edit'
+                  ? `Save Updated Exam (${assignedStudents.length} Students)`
+                  : `Publish & Send Invites to ${assignedStudents.length} Selected Students`}
             </button>
           </form>
         ) : (
