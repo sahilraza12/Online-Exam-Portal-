@@ -18,20 +18,28 @@ router.post('/register', protect, adminOnly, async (req, res) => {
   try {
     const { name, email, rollNo, password, role } = req.body;
     const cleanEmail = email.toLowerCase().trim();
+    const cleanRollNo = role === 'admin' ? undefined : String(rollNo || '').trim();
 
-    const existingUser = await User.findOne({ email: cleanEmail });
+    const existingUser = await User.findOne({
+      $or: [
+        { email: cleanEmail },
+        ...(cleanRollNo ? [{ rollNo: cleanRollNo }] : []),
+      ],
+    });
+
     if (existingUser) {
-      return res.status(400).json({ message: 'Email already registered' });
+      const field = existingUser.email === cleanEmail ? 'Email' : 'Roll No';
+      return res.status(400).json({ message: `${field} is already registered` });
     }
 
-    const plainPassword = String(password || rollNo).trim();
+    const plainPassword = String(password || cleanRollNo).trim();
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(plainPassword, salt);
 
     const user = await User.create({
       name: name.trim(),
       email: cleanEmail,
-      rollNo: role === 'admin' ? undefined : String(rollNo).trim(),
+      rollNo: cleanRollNo,
       password: hashedPassword,
       role: role || 'student',
     });
@@ -174,15 +182,26 @@ router.delete('/students/:studentId', protect, adminOnly, async (req, res) => {
   }
 });
 
-// Login for Single Admin & Admin-Registered Students
+// Login for Single Admin & Admin-Registered Students (Supports Password OR Roll No for students)
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
     const cleanEmail = email?.toLowerCase().trim();
+    const cleanInput = String(password || '').trim();
 
     const user = await User.findOne({ email: cleanEmail });
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    if (!user) {
       return res.status(401).json({ message: 'Invalid email or password' });
+    }
+
+    const isPasswordMatch = await bcrypt.compare(cleanInput, user.password);
+    const isRollNoMatch =
+      user.role === 'student' &&
+      user.rollNo &&
+      cleanInput.toLowerCase() === String(user.rollNo).trim().toLowerCase();
+
+    if (!isPasswordMatch && !isRollNoMatch) {
+      return res.status(401).json({ message: 'Invalid email or password / Roll No' });
     }
 
     const token = generateToken(user._id, user.role);

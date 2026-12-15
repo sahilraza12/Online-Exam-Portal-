@@ -59,11 +59,11 @@ router.post('/create', protect, adminOnly, async (req, res) => {
       createdBy: req.user._id,
     });
 
-    // Send schedule email ONLY to selected students
+    // Send schedule email ONLY to selected students (with rollNo for login credentials)
     const targetStudents = await User.find({
       _id: { $in: selectedIds },
       role: 'student',
-    }).select('email name');
+    }).select('email name rollNo');
 
     let mailStatus = '';
     if (targetStudents.length > 0 && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
@@ -100,7 +100,7 @@ router.post('/:examId/send-invites', protect, adminOnly, async (req, res) => {
         ? { _id: { $in: exam.assignedStudents }, role: 'student' }
         : { role: 'student' };
 
-    const students = await User.find(query).select('email name');
+    const students = await User.find(query).select('email name rollNo');
     if (students.length === 0) {
       return res.status(400).json({ message: 'No assigned students found for this exam' });
     }
