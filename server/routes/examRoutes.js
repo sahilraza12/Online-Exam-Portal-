@@ -20,7 +20,7 @@ const shuffleArray = (array) => {
 // ADMIN ROUTES
 // ==========================================
 
-// 1. Create Exam with Scheduled Window & Auto-Email Students
+// 1. Create Exam with Selective Students (Max 200) & Optional Per-Question Timer
 router.post('/create', protect, adminOnly, async (req, res) => {
   try {
     const {
@@ -31,11 +31,18 @@ router.post('/create', protect, adminOnly, async (req, res) => {
       scheduledStartTime,
       scheduledEndTime,
       requireWebcam,
+      enableQuestionTimer,
+      assignedStudents,
       questions,
     } = req.body;
 
     if (new Date(scheduledEndTime) <= new Date(scheduledStartTime)) {
       return res.status(400).json({ message: 'End time must be after start time' });
+    }
+
+    const selectedIds = Array.isArray(assignedStudents) ? assignedStudents.slice(0, 200) : [];
+    if (selectedIds.length === 0) {
+      return res.status(400).json({ message: 'Please select at least 1 student (up to 200 max).' });
     }
 
     const exam = await Exam.create({
@@ -46,20 +53,31 @@ router.post('/create', protect, adminOnly, async (req, res) => {
       scheduledStartTime: new Date(scheduledStartTime),
       scheduledEndTime: new Date(scheduledEndTime),
       requireWebcam: requireWebcam !== undefined ? requireWebcam : true,
+      enableQuestionTimer: Boolean(enableQuestionTimer),
+      assignedStudents: selectedIds,
       questions,
       createdBy: req.user._id,
     });
 
-    // Send schedule & OTP login instructions to all registered students in background
-    const students = await User.find({ role: 'student' }).select('email name');
-    if (students.length > 0 && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      sendExamScheduleEmail(students, exam).catch((err) =>
-        console.error('Exam Schedule Email Error:', err.message)
-      );
+    // Send schedule email ONLY to selected students
+    const targetStudents = await User.find({
+      _id: { $in: selectedIds },
+      role: 'student',
+    }).select('email name');
+
+    let mailStatus = '';
+    if (targetStudents.length > 0 && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      try {
+        await sendExamScheduleEmail(targetStudents, exam);
+        mailStatus = ` & invite emails sent to ${targetStudents.length} selected students!`;
+      } catch (err) {
+        console.error('Exam Schedule Email Error:', err.message);
+        mailStatus = ` (Email warning: ${err.message})`;
+      }
     }
 
     res.status(201).json({
-      message: `Exam scheduled & invite emails queued for ${students.length} students!`,
+      message: `Exam scheduled for ${targetStudents.length} students${mailStatus}`,
       exam,
     });
   } catch (error) {
@@ -67,25 +85,30 @@ router.post('/create', protect, adminOnly, async (req, res) => {
   }
 });
 
-// 2. Manual Route: Send / Resend Exam Schedule Emails Anytime
+// 2. Manual Route: Send / Resend Exam Schedule Emails ONLY to Assigned Students
 router.post('/:examId/send-invites', protect, adminOnly, async (req, res) => {
   try {
     const exam = await Exam.findById(req.params.examId);
     if (!exam) return res.status(404).json({ message: 'Exam not found' });
 
-    const students = await User.find({ role: 'student' }).select('email name');
+    const query =
+      exam.assignedStudents && exam.assignedStudents.length > 0
+        ? { _id: { $in: exam.assignedStudents }, role: 'student' }
+        : { role: 'student' };
+
+    const students = await User.find(query).select('email name');
     if (students.length === 0) {
-      return res.status(400).json({ message: 'No registered students found' });
+      return res.status(400).json({ message: 'No assigned students found for this exam' });
     }
 
     await sendExamScheduleEmail(students, exam);
-    res.json({ message: `Exam schedule & login instructions sent to ${students.length} students!` });
+    res.json({ message: `Exam schedule & login instructions sent to ${students.length} assigned students!` });
   } catch (error) {
     res.status(500).json({ message: 'Failed to send invite emails', error: error.message });
   }
 });
 
-// 3. Update Questions or Schedule Anytime
+// 3. Update Questions, Schedule, Timer, or Assigned Students Anytime
 router.put('/:examId/update', protect, adminOnly, async (req, res) => {
   try {
     const {
@@ -96,6 +119,8 @@ router.put('/:examId/update', protect, adminOnly, async (req, res) => {
       scheduledStartTime,
       scheduledEndTime,
       requireWebcam,
+      enableQuestionTimer,
+      assignedStudents,
       questions,
     } = req.body;
 
@@ -109,16 +134,31 @@ router.put('/:examId/update', protect, adminOnly, async (req, res) => {
     if (scheduledStartTime) exam.scheduledStartTime = new Date(scheduledStartTime);
     if (scheduledEndTime) exam.scheduledEndTime = new Date(scheduledEndTime);
     if (requireWebcam !== undefined) exam.requireWebcam = requireWebcam;
+    if (enableQuestionTimer !== undefined) exam.enableQuestionTimer = Boolean(enableQuestionTimer);
+    if (Array.isArray(assignedStudents)) exam.assignedStudents = assignedStudents.slice(0, 200);
     if (questions) exam.questions = questions;
 
     await exam.save();
-    res.json({ message: 'Exam & questions updated successfully', exam });
+    res.json({ message: 'Exam, questions & assigned students updated successfully', exam });
   } catch (error) {
     res.status(500).json({ message: 'Failed to update exam', error: error.message });
   }
 });
 
-// 4. Get All Exams for Admin
+// 4. Delete Exam & Associated Submissions
+router.delete('/:examId', protect, adminOnly, async (req, res) => {
+  try {
+    const exam = await Exam.findByIdAndDelete(req.params.examId);
+    if (!exam) return res.status(404).json({ message: 'Exam not found' });
+
+    await Submission.deleteMany({ examId: req.params.examId });
+    res.json({ message: `Exam "${exam.title}" deleted successfully` });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to delete exam', error: error.message });
+  }
+});
+
+// 5. Get All Exams for Admin
 router.get('/admin/all', protect, adminOnly, async (req, res) => {
   try {
     const exams = await Exam.find().sort({ scheduledStartTime: -1 });
@@ -128,7 +168,7 @@ router.get('/admin/all', protect, adminOnly, async (req, res) => {
   }
 });
 
-// 5. Get Live Proctoring & Webcam Snapshots Report
+// 6. Get Live Proctoring & Webcam Snapshots Report
 router.get('/:examId/submissions', protect, adminOnly, async (req, res) => {
   try {
     const submissions = await Submission.find({ examId: req.params.examId })
@@ -141,7 +181,7 @@ router.get('/:examId/submissions', protect, adminOnly, async (req, res) => {
   }
 });
 
-// 6. Manual Score Update by Admin (Descriptive/Text Answers review ke liye)
+// 7. Manual Score Update by Admin (Descriptive/Text Answers review ke liye)
 router.patch('/submissions/:submissionId/score', protect, adminOnly, async (req, res) => {
   try {
     const { score } = req.body;
@@ -158,16 +198,21 @@ router.patch('/submissions/:submissionId/score', protect, adminOnly, async (req,
 });
 
 // ==========================================
-// STUDENT ROUTES (STRICT TIME-GATED)
+// STUDENT ROUTES (STRICT TIME & ACCESS GATED)
 // ==========================================
 
-// 7. Get Upcoming & Live Exams (Questions HIDDEN until scheduledStartTime)
+// 8. Get Upcoming & Live Exams ONLY for Assigned Students
 router.get('/active', protect, async (req, res) => {
   try {
     const now = new Date();
     const exams = await Exam.find({
       isPublished: true,
       scheduledEndTime: { $gt: now },
+      $or: [
+        { assignedStudents: req.user._id },
+        { assignedStudents: { $exists: false } },
+        { assignedStudents: { $size: 0 } },
+      ],
     })
       .select('-questions')
       .sort({ scheduledStartTime: 1 });
@@ -192,12 +237,20 @@ router.get('/active', protect, async (req, res) => {
   }
 });
 
-// 8. Start Exam (Strictly blocked before scheduledStartTime & after scheduledEndTime)
+// 9. Start Exam (Strictly blocked before scheduledStartTime, after scheduledEndTime, or if unassigned)
 router.post('/:examId/start', protect, async (req, res) => {
   try {
     const exam = await Exam.findById(req.params.examId);
     if (!exam || !exam.isPublished) {
       return res.status(404).json({ message: 'Exam not found' });
+    }
+
+    if (
+      exam.assignedStudents &&
+      exam.assignedStudents.length > 0 &&
+      !exam.assignedStudents.some((id) => id.toString() === req.user._id.toString())
+    ) {
+      return res.status(403).json({ message: 'You are not assigned to this exam.' });
     }
 
     const now = new Date();
@@ -244,12 +297,14 @@ router.post('/:examId/start', protect, async (req, res) => {
       options: q.options || [],
       marks: q.marks,
       negativeMarks: q.negativeMarks,
+      timeLimitSeconds: q.timeLimitSeconds || 0,
     }));
 
     res.json({
       examTitle: exam.title,
       maxWarnings: exam.maxWarnings,
       requireWebcam: exam.requireWebcam,
+      enableQuestionTimer: Boolean(exam.enableQuestionTimer),
       remainingSeconds,
       submission,
       questions: sanitizedQuestions,
@@ -259,7 +314,7 @@ router.post('/:examId/start', protect, async (req, res) => {
   }
 });
 
-// 9. Auto-Save Answers (MCQ index ya Typed Text dono support)
+// 10. Auto-Save Answers (MCQ index ya Typed Text dono support)
 router.put('/:examId/save-progress', protect, async (req, res) => {
   try {
     const { answers } = req.body;
@@ -279,7 +334,7 @@ router.put('/:examId/save-progress', protect, async (req, res) => {
   }
 });
 
-// 10. Upload Periodic Webcam Snapshot
+// 11. Upload Periodic Webcam Snapshot
 router.post('/:examId/snapshot', protect, async (req, res) => {
   try {
     const { imageBase64 } = req.body;
@@ -300,7 +355,7 @@ router.post('/:examId/snapshot', protect, async (req, res) => {
   }
 });
 
-// 11. Log Cheating Violation
+// 12. Log Cheating Violation
 router.post('/:examId/violation', protect, async (req, res) => {
   try {
     const { reason } = req.body;
@@ -339,7 +394,7 @@ router.post('/:examId/violation', protect, async (req, res) => {
   }
 });
 
-// 12. Final Submit
+// 13. Final Submit
 router.post('/:examId/submit', protect, async (req, res) => {
   try {
     const { answers, isAutoSubmit } = req.body;

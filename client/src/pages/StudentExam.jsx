@@ -16,6 +16,7 @@ import {
   RefreshCw,
   X,
   ArrowRight,
+  Timer,
 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 
@@ -28,6 +29,8 @@ export default function StudentExam() {
   const [answers, setAnswers] = useState({});
   const [currentIdx, setCurrentIdx] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [enableQuestionTimer, setEnableQuestionTimer] = useState(false);
+  const [questionSecondsLeft, setQuestionSecondsLeft] = useState(0);
   const [maxWarnings, setMaxWarnings] = useState(3);
   const [examResult, setExamResult] = useState(null);
 
@@ -46,6 +49,7 @@ export default function StudentExam() {
   const previewStreamRef = useRef(null);
   const audioCtxRef = useRef(null);
   const rafRef = useRef(null);
+  const submittingRef = useRef(false);
 
   const fetchExams = useCallback(async () => {
     try {
@@ -104,7 +108,6 @@ export default function StudentExam() {
       });
       previewStreamRef.current = stream;
 
-      // 1. Verify Camera Track
       const videoTrack = stream.getVideoTracks()[0];
       if (!videoTrack || videoTrack.readyState !== 'live') {
         throw new Error('Camera feed is not active.');
@@ -116,7 +119,6 @@ export default function StudentExam() {
       }
       setCamPassed(true);
 
-      // 2. Verify Microphone Audio Input
       const audioTrack = stream.getAudioTracks()[0];
       if (!audioTrack || audioTrack.readyState !== 'live') {
         throw new Error('Microphone is not detected or muted.');
@@ -182,7 +184,8 @@ export default function StudentExam() {
 
   const handleSubmitExam = useCallback(
     async (isAutoSubmit = false) => {
-      if (!activeExam) return;
+      if (!activeExam || submittingRef.current) return;
+      submittingRef.current = true;
       try {
         const { data } = await api.post(`/exams/${activeExam._id}/submit`, {
           answers,
@@ -196,6 +199,7 @@ export default function StudentExam() {
         setExamResult(data);
         setActiveExam(null);
       } catch (err) {
+        submittingRef.current = false;
         alert(err.response?.data?.message || 'Submission failed');
       }
     },
@@ -235,6 +239,7 @@ export default function StudentExam() {
 
     try {
       setStartingExam(true);
+      submittingRef.current = false;
       stopHardwarePreview();
 
       if (exam.requireWebcam) {
@@ -278,10 +283,18 @@ export default function StudentExam() {
       await enterFullscreen();
       const { data } = await api.post(`/exams/${exam._id}/start`);
 
+      const loadedQuestions = data.questions || [];
+      const perQuestionMode = Boolean(data.enableQuestionTimer);
+
       setHardwareExam(null);
       setActiveExam(exam);
-      setQuestions(data.questions);
+      setQuestions(loadedQuestions);
+      setCurrentIdx(0);
       setSecondsLeft(data.remainingSeconds);
+      setEnableQuestionTimer(perQuestionMode);
+      if (perQuestionMode && loadedQuestions.length > 0) {
+        setQuestionSecondsLeft(loadedQuestions[0].timeLimitSeconds || 30);
+      }
       setMaxWarnings(data.maxWarnings);
       setAnswers(data.submission.answers || {});
 
@@ -303,6 +316,33 @@ export default function StudentExam() {
       setStartingExam(false);
     }
   };
+
+  // Initialize Per-Question Timer whenever currentIdx changes
+  useEffect(() => {
+    if (!activeExam || !enableQuestionTimer || questions.length === 0) return;
+    const qLimit = questions[currentIdx]?.timeLimitSeconds || 30;
+    setQuestionSecondsLeft(qLimit);
+  }, [activeExam, enableQuestionTimer, currentIdx, questions]);
+
+  // Countdown tick for Per-Question Timer (Auto-Next & Auto-Submit on last question)
+  useEffect(() => {
+    if (!activeExam || !enableQuestionTimer || questions.length === 0) return;
+
+    if (questionSecondsLeft <= 0) {
+      if (currentIdx < questions.length - 1) {
+        setCurrentIdx((prev) => prev + 1);
+      } else {
+        handleSubmitExam(true);
+      }
+      return;
+    }
+
+    const qTimer = setInterval(() => {
+      setQuestionSecondsLeft((prev) => prev - 1);
+    }, 1000);
+
+    return () => clearInterval(qTimer);
+  }, [activeExam, enableQuestionTimer, questionSecondsLeft, currentIdx, questions.length, handleSubmitExam]);
 
   useEffect(() => {
     if (!activeExam || !streamRef.current) return;
@@ -482,16 +522,31 @@ export default function StudentExam() {
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-4 gap-6 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           <div className="exam-question-card lg:col-span-3 bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
             <div>
-              <div className="flex justify-between text-xs text-slate-400 mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 mb-4">
                 <span>
                   Question {currentIdx + 1} of {questions.length}{' '}
                   <span className="ml-2 px-2 py-0.5 rounded bg-slate-800 text-indigo-300">
                     {currentQ.questionType === 'TEXT' ? 'Typed Answer' : 'MCQ'}
                   </span>
                 </span>
-                <span>
-                  +{currentQ.marks} Marks {currentQ.questionType !== 'TEXT' && `| -${currentQ.negativeMarks} Negative`}
-                </span>
+
+                <div className="flex items-center gap-3">
+                  {enableQuestionTimer && (
+                    <span
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono font-bold ${
+                        questionSecondsLeft <= 10
+                          ? 'bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse'
+                          : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      }`}
+                    >
+                      <Timer size={13} /> Q-Time: {questionSecondsLeft}s
+                    </span>
+                  )}
+                  <span>
+                    +{currentQ.marks} Marks{' '}
+                    {currentQ.questionType !== 'TEXT' && `| -${currentQ.negativeMarks} Negative`}
+                  </span>
+                </div>
               </div>
 
               <h2 className="text-xl font-medium mb-6 leading-relaxed">{currentQ.questionText}</h2>
@@ -536,8 +591,9 @@ export default function StudentExam() {
 
             <div className="flex justify-between mt-8 pt-4 border-t border-slate-800">
               <button
-                disabled={currentIdx === 0}
+                disabled={currentIdx === 0 || enableQuestionTimer}
                 onClick={() => setCurrentIdx((i) => i - 1)}
+                title={enableQuestionTimer ? 'Disabled when Per-Question Timer is active' : ''}
                 className="px-5 py-2 bg-slate-800 rounded-lg text-sm disabled:opacity-40 cursor-pointer"
               >
                 Previous
@@ -572,16 +628,25 @@ export default function StudentExam() {
             )}
 
             <div className="exam-sidebar-card bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <h3 className="text-sm font-semibold text-slate-300 mb-4">Question Palette</h3>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-semibold text-slate-300">Question Palette</h3>
+                {enableQuestionTimer && (
+                  <span className="text-[11px] text-amber-400">Timed Order</span>
+                )}
+              </div>
               <div className="grid grid-cols-5 gap-2">
                 {questions.map((q, idx) => {
                   const ans = answers[q._id];
                   const answered = ans !== undefined && ans !== null && String(ans).trim() !== '';
+                  const isLockedByTimer = enableQuestionTimer && idx !== currentIdx;
                   return (
                     <button
                       key={q._id}
+                      disabled={isLockedByTimer}
                       onClick={() => setCurrentIdx(idx)}
-                      className={`h-10 rounded-lg text-sm font-semibold cursor-pointer ${
+                      className={`h-10 rounded-lg text-sm font-semibold ${
+                        isLockedByTimer ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                      } ${
                         currentIdx === idx
                           ? 'ring-2 ring-indigo-400 bg-indigo-600 text-white'
                           : answered
@@ -655,7 +720,7 @@ export default function StudentExam() {
               </div>
               <h3 className="font-semibold">You’re all caught up</h3>
               <p className="mt-1 text-sm text-slate-400">
-                No scheduled exams are available right now. Check back soon.
+                No scheduled exams are assigned to you right now. Check back soon.
               </p>
             </div>
           ) : (
@@ -682,6 +747,11 @@ export default function StudentExam() {
                       >
                         {isLive ? 'LIVE NOW' : 'SCHEDULED'}
                       </span>
+                      {exam.enableQuestionTimer && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-indigo-500/20 text-indigo-300">
+                          Per-Question Timed
+                        </span>
+                      )}
                     </div>
                     <p className="text-slate-400 text-sm mt-2">
                       {exam.description || 'Review your exam details and get ready to begin.'}
@@ -743,7 +813,6 @@ export default function StudentExam() {
               </div>
             )}
 
-            {/* Live Webcam Preview */}
             <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-video flex items-center justify-center">
               <video
                 ref={previewVideoRef}
@@ -760,9 +829,7 @@ export default function StudentExam() {
               )}
             </div>
 
-            {/* Status Checklist */}
             <div className="space-y-3">
-              {/* Camera Check Row */}
               <div className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-4 py-3">
                 <div className="flex items-center gap-3">
                   <Camera size={18} className={camPassed ? 'text-emerald-400' : 'text-slate-400'} />
@@ -782,7 +849,6 @@ export default function StudentExam() {
                 </span>
               </div>
 
-              {/* Microphone Check Row */}
               <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -807,7 +873,6 @@ export default function StudentExam() {
                   </span>
                 </div>
 
-                {/* Live Audio Meter Bar */}
                 <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-100 ${
@@ -819,7 +884,6 @@ export default function StudentExam() {
               </div>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
                 type="button"

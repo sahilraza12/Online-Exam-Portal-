@@ -20,6 +20,9 @@ import {
   Mail,
   Search,
   UserPlus,
+  CheckSquare,
+  Square,
+  Clock,
 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 
@@ -28,9 +31,12 @@ export default function AdminDashboard() {
   const [exams, setExams] = useState([]);
   const [selectedExam, setSelectedExam] = useState(null);
   const [submissions, setSubmissions] = useState([]);
+  const [registeredStudents, setRegisteredStudents] = useState([]);
   const [liveAlerts, setLiveAlerts] = useState([]);
   const [activeTab, setActiveTab] = useState('monitor'); // 'monitor' | 'create' | 'edit' | 'students'
   const [searchQuery, setSearchQuery] = useState('');
+  const [studentListSearch, setStudentListSearch] = useState('');
+  const [assignSearch, setAssignSearch] = useState('');
   const [bulkStatus, setBulkStatus] = useState('');
   const [sendingMail, setSendingMail] = useState(false);
 
@@ -56,6 +62,8 @@ export default function AdminDashboard() {
   const [scheduledStartTime, setScheduledStartTime] = useState('');
   const [scheduledEndTime, setScheduledEndTime] = useState('');
   const [requireWebcam, setRequireWebcam] = useState(true);
+  const [enableQuestionTimer, setEnableQuestionTimer] = useState(false);
+  const [assignedStudents, setAssignedStudents] = useState([]);
   const [questions, setQuestions] = useState([
     {
       questionType: 'MCQ',
@@ -65,6 +73,7 @@ export default function AdminDashboard() {
       expectedTextAnswer: '',
       marks: 1,
       negativeMarks: 0,
+      timeLimitSeconds: 30,
     },
   ]);
 
@@ -72,13 +81,23 @@ export default function AdminDashboard() {
     try {
       const { data } = await api.get('/exams/admin/all');
       setExams(data);
-      if (data.length > 0 && !selectedExam) {
-        setSelectedExam(data[0]);
-      }
+      setSelectedExam((prev) => {
+        if (!prev) return data[0] || null;
+        return data.find((ex) => ex._id === prev._id) || data[0] || null;
+      });
     } catch (err) {
       console.error(err);
     }
-  }, [selectedExam]);
+  }, []);
+
+  const fetchRegisteredStudents = useCallback(async () => {
+    try {
+      const { data } = await api.get('/auth/students');
+      setRegisteredStudents(data);
+    } catch (err) {
+      console.error('Error fetching students:', err);
+    }
+  }, []);
 
   const fetchSubmissions = useCallback(async (examId) => {
     if (!examId) return;
@@ -92,10 +111,14 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     fetchExams();
-  }, [fetchExams]);
+    fetchRegisteredStudents();
+  }, [fetchExams, fetchRegisteredStudents]);
 
   useEffect(() => {
-    if (!selectedExam) return;
+    if (!selectedExam) {
+      setSubmissions([]);
+      return;
+    }
 
     fetchSubmissions(selectedExam._id);
     socket.connect();
@@ -122,8 +145,8 @@ export default function AdminDashboard() {
     if (!selectedExam) return;
     const toLocalISO = (dateStr) => {
       const d = new Date(dateStr);
-      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-      return d.toISOString().slice(0, 16);
+      const offsetMs = d.getTimezoneOffset() * 60000;
+      return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
     };
 
     setTitle(selectedExam.title);
@@ -133,6 +156,13 @@ export default function AdminDashboard() {
     setScheduledStartTime(toLocalISO(selectedExam.scheduledStartTime));
     setScheduledEndTime(toLocalISO(selectedExam.scheduledEndTime));
     setRequireWebcam(selectedExam.requireWebcam);
+    setEnableQuestionTimer(Boolean(selectedExam.enableQuestionTimer));
+    setAssignedStudents(
+      Array.isArray(selectedExam.assignedStudents)
+        ? selectedExam.assignedStudents.map((id) => (typeof id === 'object' ? id._id : id))
+        : []
+    );
+    setAssignSearch('');
     setQuestions(
       selectedExam.questions.length > 0
         ? selectedExam.questions.map((q) => ({
@@ -143,6 +173,7 @@ export default function AdminDashboard() {
             expectedTextAnswer: q.expectedTextAnswer || '',
             marks: q.marks ?? 1,
             negativeMarks: q.negativeMarks ?? 0,
+            timeLimitSeconds: q.timeLimitSeconds ?? 30,
           }))
         : [
             {
@@ -153,6 +184,7 @@ export default function AdminDashboard() {
               expectedTextAnswer: '',
               marks: 1,
               negativeMarks: 0,
+              timeLimitSeconds: 30,
             },
           ]
     );
@@ -167,6 +199,9 @@ export default function AdminDashboard() {
     setScheduledStartTime('');
     setScheduledEndTime('');
     setRequireWebcam(true);
+    setEnableQuestionTimer(false);
+    setAssignedStudents([]);
+    setAssignSearch('');
     setQuestions([
       {
         questionType: 'MCQ',
@@ -176,9 +211,37 @@ export default function AdminDashboard() {
         expectedTextAnswer: '',
         marks: 1,
         negativeMarks: 0,
+        timeLimitSeconds: 30,
       },
     ]);
     setActiveTab('create');
+  };
+
+  // Toggle individual student assignment (Max 200 cap)
+  const toggleAssignStudent = (studentId) => {
+    setAssignedStudents((prev) => {
+      if (prev.includes(studentId)) {
+        return prev.filter((id) => id !== studentId);
+      }
+      if (prev.length >= 200) {
+        alert('Maximum 200 students can be assigned to a single exam.');
+        return prev;
+      }
+      return [...prev, studentId];
+    });
+  };
+
+  const handleSelectAllStudents = () => {
+    const filteredIds = filteredAssignableStudents.map((s) => s._id);
+    const merged = Array.from(new Set([...assignedStudents, ...filteredIds])).slice(0, 200);
+    if (assignedStudents.length + filteredIds.length > 200) {
+      alert('Capped at 200 students maximum per exam.');
+    }
+    setAssignedStudents(merged);
+  };
+
+  const handleClearAllStudents = () => {
+    setAssignedStudents([]);
   };
 
   // Single Student Manual Registration Handler
@@ -199,6 +262,7 @@ export default function AdminDashboard() {
         text: data.message || 'Student added & login credentials sent via email!',
       });
       setSingleStudent({ name: '', email: '', rollNo: '', password: '' });
+      fetchRegisteredStudents();
     } catch (err) {
       setSingleStatus({
         type: 'error',
@@ -206,6 +270,39 @@ export default function AdminDashboard() {
       });
     } finally {
       setAddingSingle(false);
+    }
+  };
+
+  // Delete Registered Student Handler
+  const handleDeleteStudent = async (student) => {
+    if (!window.confirm(`Delete student "${student.name}" (${student.rollNo}) permanently?`)) return;
+    try {
+      const { data } = await api.delete(`/auth/students/${student._id}`);
+      alert(data.message);
+      setRegisteredStudents((prev) => prev.filter((s) => s._id !== student._id));
+      setAssignedStudents((prev) => prev.filter((id) => id !== student._id));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to delete student');
+    }
+  };
+
+  // Delete Exam Handler
+  const handleDeleteExam = async () => {
+    if (!selectedExam) return;
+    if (
+      !window.confirm(
+        `Are you sure you want to delete exam "${selectedExam.title}" and all its submissions?`
+      )
+    ) {
+      return;
+    }
+    try {
+      const { data } = await api.delete(`/exams/${selectedExam._id}`);
+      alert(data.message);
+      setSelectedExam(null);
+      fetchExams();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to delete exam');
     }
   };
 
@@ -261,6 +358,7 @@ export default function AdminDashboard() {
               expectedTextAnswer: cols[offset + 5] || cols[offset + 1] || '',
               marks: Number(cols[offset + 6]) || Number(cols[offset + 2]) || 2,
               negativeMarks: 0,
+              timeLimitSeconds: Number(cols[offset + 8]) || 30,
             };
           }
 
@@ -284,6 +382,7 @@ export default function AdminDashboard() {
             expectedTextAnswer: '',
             marks: Number(cols[offset + 6]) || 1,
             negativeMarks: Number(cols[offset + 7]) || 0,
+            timeLimitSeconds: Number(cols[offset + 8]) || 30,
           };
         })
         .filter(Boolean);
@@ -304,9 +403,9 @@ export default function AdminDashboard() {
 
   const downloadSampleCSV = () => {
     const sample =
-      'Type,Question,OptionA,OptionB,OptionC,OptionD,Answer,Marks,NegativeMarks\n' +
-      'MCQ,"What is the time complexity of Binary Search?","O(n)","O(log n)","O(n^2)","O(1)",1,2,0.5\n' +
-      'TEXT,"Which data structure uses LIFO principle?","","","","","Stack",2,0';
+      'Type,Question,OptionA,OptionB,OptionC,OptionD,Answer,Marks,NegativeMarks,TimeSeconds\n' +
+      'MCQ,"What is the time complexity of Binary Search?","O(n)","O(log n)","O(n^2)","O(1)",1,2,0.5,30\n' +
+      'TEXT,"Which data structure uses LIFO principle?","","","","","Stack",2,0,45';
     const link = document.createElement('a');
     link.href = 'data:text/csv;charset=utf-8,' + encodeURI(sample);
     link.download = 'sample_mixed_questions.csv';
@@ -355,6 +454,7 @@ export default function AdminDashboard() {
         setBulkStatus('Uploading students & queuing credential emails...');
         const { data } = await api.post('/auth/bulk-register', { students });
         setBulkStatus(data.message);
+        fetchRegisteredStudents();
       } catch (err) {
         setBulkStatus(err.response?.data?.message || 'Bulk upload failed');
       }
@@ -365,16 +465,30 @@ export default function AdminDashboard() {
 
   const handleSaveExam = async (e) => {
     e.preventDefault();
+    if (assignedStudents.length === 0) {
+      alert('Please select at least 1 student from the Assigned Candidates list below.');
+      return;
+    }
+
     try {
+      // Convert browser local time (IST) to exact UTC ISO string so Render server never shifts hours
+      const startISO = new Date(scheduledStartTime).toISOString();
+      const endISO = new Date(scheduledEndTime).toISOString();
+
       const payload = {
         title,
         description,
         durationMinutes: Number(durationMinutes),
         maxWarnings: Number(maxWarnings),
-        scheduledStartTime,
-        scheduledEndTime,
+        scheduledStartTime: startISO,
+        scheduledEndTime: endISO,
         requireWebcam,
-        questions,
+        enableQuestionTimer,
+        assignedStudents,
+        questions: questions.map((q) => ({
+          ...q,
+          timeLimitSeconds: enableQuestionTimer ? Number(q.timeLimitSeconds) || 30 : 0,
+        })),
       };
 
       if (activeTab === 'edit' && selectedExam) {
@@ -396,9 +510,10 @@ export default function AdminDashboard() {
 
   const handleSendScheduleEmails = async () => {
     if (!selectedExam) return;
+    const targetCount = selectedExam.assignedStudents?.length || registeredStudents.length;
     if (
       !window.confirm(
-        `Send exam schedule & login instructions email to all registered students for "${selectedExam.title}"?`
+        `Send exam schedule & login instructions email to ${targetCount} assigned student(s) for "${selectedExam.title}"?`
       )
     ) {
       return;
@@ -458,6 +573,7 @@ export default function AdminDashboard() {
         expectedTextAnswer: '',
         marks: 1,
         negativeMarks: 0,
+        timeLimitSeconds: 30,
       },
     ]);
   };
@@ -479,6 +595,25 @@ export default function AdminDashboard() {
     const roll = sub.studentId?.rollNo?.toLowerCase() || '';
     return name.includes(searchQuery.toLowerCase()) || roll.includes(searchQuery.toLowerCase());
   });
+
+  const filteredRegisteredStudents = registeredStudents.filter((s) => {
+    const q = studentListSearch.toLowerCase();
+    return (
+      s.name?.toLowerCase().includes(q) ||
+      s.email?.toLowerCase().includes(q) ||
+      s.rollNo?.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredAssignableStudents = registeredStudents.filter((s) => {
+    const q = assignSearch.toLowerCase();
+    return (
+      s.name?.toLowerCase().includes(q) ||
+      s.email?.toLowerCase().includes(q) ||
+      s.rollNo?.toLowerCase().includes(q)
+    );
+  });
+
   const activeCandidates = submissions.filter((sub) => sub.status === 'IN_PROGRESS').length;
 
   return (
@@ -516,13 +651,14 @@ export default function AdminDashboard() {
             onClick={() => {
               setBulkStatus('');
               setSingleStatus({ type: '', text: '' });
+              fetchRegisteredStudents();
               setActiveTab('students');
             }}
             className={`admin-nav-button flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium cursor-pointer ${
               activeTab === 'students' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'
             }`}
           >
-            <Users size={16} /> Students
+            <Users size={16} /> Students ({registeredStudents.length})
           </button>
           <button
             onClick={logout}
@@ -543,7 +679,7 @@ export default function AdminDashboard() {
               Welcome, {user?.name || 'Administrator'}
             </h2>
             <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
-              Manage exam schedules, monitor candidate activity, and keep every assessment running smoothly.
+              Manage exam schedules, assign selected candidates, and monitor every assessment in real time.
             </p>
           </div>
           <div className="relative z-10 flex flex-wrap gap-3">
@@ -552,8 +688,8 @@ export default function AdminDashboard() {
               <p className="mt-1 text-2xl font-bold text-white">{exams.length}</p>
             </div>
             <div className="portal-stat">
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Candidates</p>
-              <p className="mt-1 text-2xl font-bold text-white">{submissions.length}</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Registered students</p>
+              <p className="mt-1 text-2xl font-bold text-white">{registeredStudents.length}</p>
             </div>
             <div className="portal-stat">
               <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">
@@ -565,141 +701,208 @@ export default function AdminDashboard() {
         </section>
 
         {activeTab === 'students' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-5xl mx-auto">
-            {/* CARD 1: Single Student Manual Entry */}
-            <form
-              onSubmit={handleSingleStudentRegister}
-              className="admin-panel bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 grid place-items-center text-indigo-300">
-                  <UserPlus size={18} />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold">Add Single Candidate (Manual)</h2>
-                  <p className="text-xs text-slate-400">
-                    Registers candidate &amp; emails login credentials immediately
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Sahil Raja"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                  value={singleStudent.name}
-                  onChange={(e) => setSingleStudent({ ...singleStudent, name: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. sahil@college.edu"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                  value={singleStudent.email}
-                  onChange={(e) => setSingleStudent({ ...singleStudent, email: e.target.value })}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Roll No *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 2339018"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                    value={singleStudent.rollNo}
-                    onChange={(e) => setSingleStudent({ ...singleStudent, rollNo: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Custom Password <span className="text-slate-500">(Optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Defaults to Roll No"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                    value={singleStudent.password}
-                    onChange={(e) => setSingleStudent({ ...singleStudent, password: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={addingSingle}
-                className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 rounded-lg text-sm font-semibold cursor-pointer disabled:opacity-50"
+          <div className="space-y-6 max-w-6xl mx-auto">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* CARD 1: Single Student Manual Entry */}
+              <form
+                onSubmit={handleSingleStudentRegister}
+                className="admin-panel bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
               >
-                <UserPlus size={16} />
-                {addingSingle ? 'Registering & Sending Mail...' : 'Add Candidate & Send Mail'}
-              </button>
-
-              {singleStatus.text && (
-                <div
-                  className={`p-3.5 rounded-xl text-xs border ${
-                    singleStatus.type === 'success'
-                      ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
-                      : 'bg-red-500/10 border-red-500/40 text-red-300'
-                  }`}
-                >
-                  {singleStatus.text}
-                </div>
-              )}
-            </form>
-
-            {/* CARD 2: Bulk CSV Upload */}
-            <div className="admin-panel bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 flex flex-col justify-between">
-              <div className="space-y-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 grid place-items-center text-emerald-300">
-                    <Users size={18} />
+                  <div className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 grid place-items-center text-indigo-300">
+                    <UserPlus size={18} />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold">Bulk Register Candidates (200+ Batch)</h2>
+                    <h2 className="text-base font-bold">Add Single Candidate (Manual)</h2>
                     <p className="text-xs text-slate-400">
-                      Upload CSV (`Name,Email,RollNo,Password`) to register &amp; email all at once
+                      Registers candidate &amp; emails login credentials immediately
                     </p>
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  If the Password column is left blank in your CSV, each candidate&apos;s Roll No is automatically set as
-                  their password and emailed to their registered inbox.
-                </p>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Sahil Raja"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                    value={singleStudent.name}
+                    onChange={(e) => setSingleStudent({ ...singleStudent, name: e.target.value })}
+                  />
+                </div>
 
-                <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={downloadSampleStudentsCSV}
-                    className="bg-slate-800 hover:bg-slate-700 px-4 py-2.5 rounded-lg text-xs font-medium cursor-pointer"
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="e.g. sahil@gmail.com"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                    value={singleStudent.email}
+                    onChange={(e) => setSingleStudent({ ...singleStudent, email: e.target.value })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Roll No *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. 2339018"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                      value={singleStudent.rollNo}
+                      onChange={(e) => setSingleStudent({ ...singleStudent, rollNo: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Custom Password <span className="text-slate-500">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Defaults to Roll No"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                      value={singleStudent.password}
+                      onChange={(e) => setSingleStudent({ ...singleStudent, password: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={addingSingle}
+                  className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 rounded-lg text-sm font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <UserPlus size={16} />
+                  {addingSingle ? 'Registering & Sending Mail...' : 'Add Candidate & Send Mail'}
+                </button>
+
+                {singleStatus.text && (
+                  <div
+                    className={`p-3.5 rounded-xl text-xs border ${
+                      singleStatus.type === 'success'
+                        ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+                        : 'bg-red-500/10 border-red-500/40 text-red-300'
+                    }`}
                   >
-                    Download Sample CSV
-                  </button>
+                    {singleStatus.text}
+                  </div>
+                )}
+              </form>
 
-                  <label className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer">
-                    <Upload size={15} /> Upload Students CSV
-                    <input type="file" accept=".csv" onChange={handleStudentCSVUpload} className="hidden" />
-                  </label>
+              {/* CARD 2: Bulk CSV Upload */}
+              <div className="admin-panel bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 grid place-items-center text-emerald-300">
+                      <Users size={18} />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold">Bulk Register Candidates (Up to 200 Batch)</h2>
+                      <p className="text-xs text-slate-400">
+                        Upload CSV (`Name,Email,RollNo,Password`) to register &amp; email all at once
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    If the Password column is left blank in your CSV, each candidate&apos;s Roll No is automatically set
+                    as their password and emailed to their registered inbox.
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={downloadSampleStudentsCSV}
+                      className="bg-slate-800 hover:bg-slate-700 px-4 py-2.5 rounded-lg text-xs font-medium cursor-pointer"
+                    >
+                      Download Sample CSV
+                    </button>
+
+                    <label className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer">
+                      <Upload size={15} /> Upload Students CSV
+                      <input type="file" accept=".csv" onChange={handleStudentCSVUpload} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+
+                {bulkStatus && (
+                  <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs">
+                    {bulkStatus}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Registered Students Directory Table */}
+            <div className="admin-panel bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Users size={16} className="text-indigo-400" />
+                  <span>All Registered Students ({filteredRegisteredStudents.length})</span>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="absolute left-3 top-2.5 text-slate-500" size={15} />
+                  <input
+                    type="text"
+                    placeholder="Search Name, Email or Roll No..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-1.5 text-xs"
+                    value={studentListSearch}
+                    onChange={(e) => setStudentListSearch(e.target.value)}
+                  />
                 </div>
               </div>
 
-              {bulkStatus && (
-                <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs">
-                  {bulkStatus}
-                </div>
-              )}
+              <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                <table className="admin-data-table w-full text-left text-sm">
+                  <thead className="bg-slate-950/80 text-xs uppercase text-slate-400 border-b border-slate-800 sticky top-0">
+                    <tr>
+                      <th className="px-4 py-3">#</th>
+                      <th className="px-4 py-3">Roll No</th>
+                      <th className="px-4 py-3">Full Name</th>
+                      <th className="px-4 py-3">Email ID</th>
+                      <th className="px-4 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {filteredRegisteredStudents.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="px-4 py-8 text-center text-slate-500 text-xs">
+                          No registered students found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRegisteredStudents.map((stu, index) => (
+                        <tr key={stu._id} className="hover:bg-slate-800/30">
+                          <td className="px-4 py-3 text-xs text-slate-500">{index + 1}</td>
+                          <td className="px-4 py-3 font-mono text-xs">{stu.rollNo || 'N/A'}</td>
+                          <td className="px-4 py-3 font-medium">{stu.name}</td>
+                          <td className="px-4 py-3 text-xs text-slate-300">{stu.email}</td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStudent(stu)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 text-xs cursor-pointer"
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : activeTab === 'create' || activeTab === 'edit' ? (
-          <form onSubmit={handleSaveExam} className="admin-panel admin-exam-form bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
+          <form
+            onSubmit={handleSaveExam}
+            className="admin-panel admin-exam-form bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6"
+          >
             <div className="flex flex-wrap items-center justify-between gap-4">
               <h2 className="text-lg font-bold">
                 {activeTab === 'edit' ? `Update Exam: ${selectedExam?.title}` : 'Schedule New Proctored Exam'}
@@ -732,7 +935,7 @@ export default function AdminDashboard() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Start Date & Time (Students Unlock)</label>
+                <label className="block text-xs text-slate-400 mb-1">Start Date & Time (Local Time)</label>
                 <input
                   type="datetime-local"
                   required
@@ -742,7 +945,7 @@ export default function AdminDashboard() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">End Date & Time (Window Closes)</label>
+                <label className="block text-xs text-slate-400 mb-1">End Date & Time (Local Time)</label>
                 <input
                   type="datetime-local"
                   required
@@ -764,7 +967,7 @@ export default function AdminDashboard() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Duration (Mins)</label>
+                <label className="block text-xs text-slate-400 mb-1">Total Exam Duration (Mins)</label>
                 <input
                   type="number"
                   required
@@ -787,18 +990,112 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                id="webcamCheck"
-                checked={requireWebcam}
-                onChange={(e) => setRequireWebcam(e.target.checked)}
-              />
-              <label htmlFor="webcamCheck" className="text-slate-300">
-                Require Mandatory Webcam Proctoring (Live Snapshots)
+            {/* Proctoring & Optional Per-Question Auto-Next/Submit Toggles */}
+            <div className="flex flex-wrap items-center gap-6 text-sm bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireWebcam}
+                  onChange={(e) => setRequireWebcam(e.target.checked)}
+                />
+                <span>Require Mandatory Webcam Proctoring (Live Snapshots)</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-indigo-300 font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={enableQuestionTimer}
+                  onChange={(e) => setEnableQuestionTimer(e.target.checked)}
+                />
+                <Clock size={15} />
+                <span>Enable Per-Question Timer (Auto-Next &amp; Auto-Submit on Timeout)</span>
               </label>
             </div>
 
+            {/* Selective Student Assignment Picker (Tick/Cross + Select All up to 200) */}
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Assign Candidates &amp; Send Email Invites ({assignedStudents.length} / 200 Selected)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Only checked (✓) students will see this exam and receive the schedule email.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-2 text-slate-500" size={14} />
+                    <input
+                      type="text"
+                      placeholder="Filter students..."
+                      className="bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs"
+                      value={assignSearch}
+                      onChange={(e) => setAssignSearch(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllStudents}
+                    className="flex items-center gap-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  >
+                    <CheckSquare size={14} /> Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearAllStudents}
+                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  >
+                    <Square size={14} /> Unselect All
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto border border-slate-800 rounded-lg divide-y divide-slate-800/70">
+                {filteredAssignableStudents.length === 0 ? (
+                  <p className="p-4 text-center text-xs text-slate-500">
+                    No registered students found. Go to the Students tab to register candidates first.
+                  </p>
+                ) : (
+                  filteredAssignableStudents.map((stu) => {
+                    const isChecked = assignedStudents.includes(stu._id);
+                    return (
+                      <div
+                        key={stu._id}
+                        onClick={() => toggleAssignStudent(stu._id)}
+                        className={`flex items-center justify-between px-3.5 py-2 text-xs cursor-pointer transition ${
+                          isChecked ? 'bg-indigo-500/10 text-white' : 'hover:bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="accent-indigo-500 cursor-pointer"
+                          />
+                          <span className="font-mono text-indigo-300">{stu.rollNo || 'N/A'}</span>
+                          <span className="font-medium">{stu.name}</span>
+                          <span className="text-slate-500">({stu.email})</span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold ${
+                            isChecked
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-red-500/15 text-red-400'
+                          }`}
+                        >
+                          {isChecked ? '✓ Selected' : '✕ Excluded'}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Questions Section */}
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-sm text-slate-300">Questions ({questions.length})</h3>
@@ -812,7 +1109,10 @@ export default function AdminDashboard() {
               </div>
 
               {questions.map((q, qIdx) => (
-                <div key={qIdx} className="admin-question-card bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+                <div
+                  key={qIdx}
+                  className="admin-question-card bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3"
+                >
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-bold text-indigo-400">Question #{qIdx + 1}</span>
@@ -882,7 +1182,7 @@ export default function AdminDashboard() {
                     </div>
                   )}
 
-                  <div className="flex gap-4 text-xs pt-1">
+                  <div className="flex flex-wrap gap-4 text-xs pt-1">
                     <div>
                       <label className="text-slate-400 mr-2">Marks:</label>
                       <input
@@ -904,6 +1204,19 @@ export default function AdminDashboard() {
                         />
                       </div>
                     )}
+                    {enableQuestionTimer && (
+                      <div>
+                        <label className="text-indigo-300 font-medium mr-2">Question Time (Secs):</label>
+                        <input
+                          type="number"
+                          min="5"
+                          required
+                          className="w-20 bg-slate-900 border border-indigo-500/40 rounded px-2 py-1 text-indigo-200"
+                          value={q.timeLimitSeconds ?? 30}
+                          onChange={(e) => updateQuestion(qIdx, 'timeLimitSeconds', Number(e.target.value))}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -913,13 +1226,15 @@ export default function AdminDashboard() {
               type="submit"
               className="bg-emerald-600 hover:bg-emerald-500 px-6 py-2.5 rounded-lg font-semibold text-sm cursor-pointer"
             >
-              {activeTab === 'edit' ? 'Save Updated Questions & Schedule' : 'Publish Scheduled Exam'}
+              {activeTab === 'edit'
+                ? `Save Updated Exam (${assignedStudents.length} Students)`
+                : `Publish & Send Invites to ${assignedStudents.length} Selected Students`}
             </button>
           </form>
         ) : (
           <div className="space-y-6">
             <div className="admin-toolbar bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <label className="text-sm text-slate-400">Exam:</label>
                 <select
                   className="bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-sm"
@@ -936,6 +1251,11 @@ export default function AdminDashboard() {
                     </option>
                   ))}
                 </select>
+                {selectedExam && (
+                  <span className="text-xs text-slate-400">
+                    Assigned: <strong className="text-indigo-300">{selectedExam.assignedStudents?.length || 'All'}</strong>
+                  </span>
+                )}
               </div>
 
               {selectedExam && (
@@ -946,14 +1266,14 @@ export default function AdminDashboard() {
                     className="flex items-center gap-2 bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30 px-4 py-2 rounded-lg text-sm font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Mail size={16} />
-                    {sendingMail ? 'Sending Emails...' : 'Notify All Students (Email)'}
+                    {sendingMail ? 'Sending Emails...' : 'Send Invite Emails'}
                   </button>
 
                   <button
                     onClick={openEditTab}
                     className="flex items-center gap-2 bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30 px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
                   >
-                    <Edit3 size={16} /> Edit Questions / Time
+                    <Edit3 size={16} /> Edit Exam / Students
                   </button>
 
                   <button
@@ -961,6 +1281,13 @@ export default function AdminDashboard() {
                     className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-sm cursor-pointer"
                   >
                     <Download size={16} /> Export CSV
+                  </button>
+
+                  <button
+                    onClick={handleDeleteExam}
+                    className="flex items-center gap-2 bg-red-600/20 border border-red-500/40 text-red-300 hover:bg-red-600/30 px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
+                  >
+                    <Trash2 size={16} /> Delete Exam
                   </button>
                 </div>
               )}
@@ -988,7 +1315,7 @@ export default function AdminDashboard() {
               <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <Users size={16} className="text-indigo-400" />
-                  <span>Candidates ({filteredSubmissions.length})</span>
+                  <span>Exam Attempts ({filteredSubmissions.length})</span>
                 </div>
 
                 <div className="relative w-full sm:w-64">

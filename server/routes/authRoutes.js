@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Exam from '../models/Exam.js';
+import Submission from '../models/Submission.js';
 import { protect, adminOnly } from '../middleware/authMiddleware.js';
 import { sendStudentCredentialsEmails } from '../utils/mailer.js';
 
@@ -35,24 +36,53 @@ router.post('/register', protect, adminOnly, async (req, res) => {
       role: role || 'student',
     });
 
-    if (user.role === 'student' && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      const latestExam = await Exam.findOne({ isPublished: true }).sort({ scheduledStartTime: -1 });
-      sendStudentCredentialsEmails(
-        [{ name: user.name, email: user.email, rollNo: user.rollNo, plainPassword }],
-        latestExam
-      ).catch((err) => console.error('Credential Mail Error:', err.message));
+    let mailNote = '';
+    if (user.role === 'student') {
+      if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+        try {
+          const latestExam = await Exam.findOne({
+            isPublished: true,
+            assignedStudents: user._id,
+          }).sort({ scheduledStartTime: -1 });
+
+          const mailRes = await sendStudentCredentialsEmails(
+            [{ name: user.name, email: user.email, rollNo: user.rollNo, plainPassword }],
+            latestExam
+          );
+
+          if (mailRes.sent > 0) {
+            mailNote = ' & login credentials sent via email!';
+          } else if (mailRes.errors?.length > 0) {
+            mailNote = ` (Registered, but email failed: ${mailRes.errors[0]})`;
+          } else {
+            mailNote = ' (Registered; dummy domain skipped for email)';
+          }
+        } catch (err) {
+          console.error('Credential Mail Error:', err.message);
+          mailNote = ` (Registered, but email failed: ${err.message})`;
+        }
+      } else {
+        mailNote = ' (Registered; EMAIL_USER/EMAIL_PASS not configured on server)';
+      }
     }
 
     res.status(201).json({
-      message: 'Student registered & login credentials sent via email',
-      user: { id: user._id, name: user.name, email: user.email, role: user.role },
+      message: `Student registered${mailNote}`,
+      user: {
+        _id: user._id,
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        rollNo: user.rollNo,
+        role: user.role,
+      },
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 });
 
-// Bulk CSV upload + automatic Email/Password delivery to all 200 students
+// Bulk CSV upload + automatic Email/Password delivery
 router.post('/bulk-register', protect, adminOnly, async (req, res) => {
   try {
     const { students } = req.body;
@@ -90,19 +120,57 @@ router.post('/bulk-register', protect, adminOnly, async (req, res) => {
       insertedCount = bulkErr.insertedDocs?.length || 0;
     }
 
-    // Send individual credentials + latest scheduled exam info to uploaded students
+    let mailSummary = '';
     if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      const latestExam = await Exam.findOne({ isPublished: true }).sort({ scheduledStartTime: -1 });
-      sendStudentCredentialsEmails(plainList, latestExam).catch((err) =>
-        console.error('Bulk Credential Mail Error:', err.message)
-      );
+      try {
+        const mailRes = await sendStudentCredentialsEmails(plainList, null);
+        mailSummary = ` | Emails sent: ${mailRes.sent}${mailRes.failed ? `, Failed: ${mailRes.failed}` : ''}`;
+      } catch (err) {
+        console.error('Bulk Credential Mail Error:', err.message);
+        mailSummary = ` | Email error: ${err.message}`;
+      }
     }
 
     res.status(201).json({
-      message: `${insertedCount} new students registered & credentials emailed to ${plainList.length} candidates!`,
+      message: `${insertedCount} new students registered${mailSummary}`,
     });
   } catch (error) {
     res.status(500).json({ message: 'Bulk registration failed', error: error.message });
+  }
+});
+
+// Get All Registered Students for Admin (List + Selective Exam Assignment)
+router.get('/students', protect, adminOnly, async (req, res) => {
+  try {
+    const students = await User.find({ role: 'student' })
+      .select('name email rollNo createdAt')
+      .sort({ rollNo: 1, createdAt: -1 });
+    res.json(students);
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to fetch students', error: error.message });
+  }
+});
+
+// Delete a Student (Admin only)
+router.delete('/students/:studentId', protect, adminOnly, async (req, res) => {
+  try {
+    const student = await User.findOneAndDelete({
+      _id: req.params.studentId,
+      role: 'student',
+    });
+    if (!student) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
+
+    await Submission.deleteMany({ studentId: student._id });
+    await Exam.updateMany(
+      { assignedStudents: student._id },
+      { $pull: { assignedStudents: student._id } }
+    );
+
+    res.json({ message: `Student ${student.name} (${student.rollNo}) deleted` });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to delete student', error: error.message });
   }
 });
 

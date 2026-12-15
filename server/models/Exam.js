@@ -12,6 +12,7 @@ const questionSchema = new mongoose.Schema({
   expectedTextAnswer: { type: String, default: '' }, // TEXT question ke auto-evaluation ke liye (optional)
   marks: { type: Number, default: 1 },
   negativeMarks: { type: Number, default: 0 },
+  timeLimitSeconds: { type: Number, default: 0 }, // Optional per-question timer (0 = disabled)
 });
 
 const examSchema = new mongoose.Schema(
@@ -24,6 +25,8 @@ const examSchema = new mongoose.Schema(
     scheduledEndTime: { type: Date, required: true },
     isPublished: { type: Boolean, default: true },
     requireWebcam: { type: Boolean, default: true },
+    enableQuestionTimer: { type: Boolean, default: false }, // Admin toggle for per-question auto-next/submit
+    assignedStudents: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // Selected candidates (max 200)
     questions: [questionSchema],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
