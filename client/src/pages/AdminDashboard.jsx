@@ -1415,7 +1415,7 @@ export default function AdminDashboard() {
                                   setReviewSub(sub);
                                   setManualScore(sub.score);
                                 }}
-                                title="Inspect Snapshots & Edit Score"
+                                title="Inspect Snapshots, Answers & Edit Score"
                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 cursor-pointer"
                               >
                                 <Eye size={15} />
@@ -1446,11 +1446,16 @@ export default function AdminDashboard() {
         {/* Review & Proctoring Inspection Modal */}
         {reviewSub && (
           <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold">
-                  {reviewSub.studentId?.name} ({reviewSub.studentId?.rollNo})
-                </h3>
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+              <div className="flex items-center justify-between sticky top-0 bg-slate-900 pb-2 border-b border-slate-800 z-10">
+                <div>
+                  <h3 className="text-lg font-bold">
+                    {reviewSub.studentId?.name} ({reviewSub.studentId?.rollNo})
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {reviewSub.studentId?.email} · Status: {reviewSub.status}
+                  </p>
+                </div>
                 <button
                   onClick={() => setReviewSub(null)}
                   className="text-slate-400 hover:text-white cursor-pointer"
@@ -1465,19 +1470,23 @@ export default function AdminDashboard() {
                   <img
                     src={reviewSub.latestSnapshot}
                     alt="Snapshot"
-                    className="w-full max-h-56 object-contain rounded-xl border border-slate-800 bg-black"
+                    className="w-full max-h-48 object-contain rounded-xl border border-slate-800 bg-black"
                   />
                 </div>
               )}
 
               <div>
-                <p className="text-xs text-slate-400 mb-1">Violation Logs ({reviewSub.violationLogs?.length || 0}):</p>
-                <div className="max-h-28 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs space-y-1">
+                <p className="text-xs text-slate-400 mb-1">
+                  Violation Logs ({reviewSub.violationLogs?.length || 0}):
+                </p>
+                <div className="max-h-24 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs space-y-1">
                   {reviewSub.violationLogs?.length > 0 ? (
                     reviewSub.violationLogs.map((v, idx) => (
                       <div key={idx} className="flex justify-between text-red-300">
                         <span>{v.reason}</span>
-                        <span className="text-slate-500">{new Date(v.timestamp).toLocaleTimeString()}</span>
+                        <span className="text-slate-500">
+                          {new Date(v.timestamp).toLocaleTimeString()}
+                        </span>
                       </div>
                     ))
                   ) : (
@@ -1486,7 +1495,99 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              <div className="flex items-end gap-3 pt-2">
+              {/* Student Answer Sheet (MCQ + One-Word / One-Sentence Answers) */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Submitted Answers
+                  </p>
+                  <span className="text-xs text-indigo-300 font-mono">
+                    {Object.values(reviewSub.answers || {}).filter(
+                      (v) => v !== undefined && v !== null && String(v).trim() !== ''
+                    ).length}{' '}
+                    / {selectedExam?.questions?.length || 0} Attempted
+                  </span>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto space-y-2.5 pr-1">
+                  {selectedExam?.questions?.map((q, idx) => {
+                    const studentAns = reviewSub.answers?.[q._id];
+                    const isAttempted =
+                      studentAns !== undefined &&
+                      studentAns !== null &&
+                      String(studentAns).trim() !== '';
+
+                    let displayAns = 'Not Attempted';
+                    let isCorrect = null;
+
+                    if (isAttempted) {
+                      if (q.questionType === 'TEXT') {
+                        displayAns = String(studentAns);
+                        if (q.expectedTextAnswer?.trim()) {
+                          isCorrect =
+                            displayAns.trim().toLowerCase() ===
+                            q.expectedTextAnswer.trim().toLowerCase();
+                        }
+                      } else {
+                        const optIdx = Number(studentAns);
+                        displayAns = q.options?.[optIdx] ?? `Option ${optIdx + 1}`;
+                        isCorrect = optIdx === q.correctOptionIndex;
+                      }
+                    }
+
+                    return (
+                      <div
+                        key={q._id || idx}
+                        className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-medium text-slate-200 leading-relaxed">
+                            Q{idx + 1}. {q.questionText}
+                          </p>
+                          <span className="shrink-0 rounded px-2 py-0.5 text-[10px] font-mono bg-slate-800 text-slate-300">
+                            {q.questionType === 'TEXT' ? 'TEXT' : 'MCQ'} · {q.marks}m
+                          </span>
+                        </div>
+
+                        <div className="pt-1">
+                          <span className="text-slate-400 mr-1.5">Student Answer:</span>
+                          <span
+                            className={`font-semibold break-words ${
+                              !isAttempted
+                                ? 'text-slate-500 italic'
+                                : isCorrect === true
+                                ? 'text-emerald-400'
+                                : isCorrect === false
+                                ? 'text-red-400'
+                                : 'text-indigo-300'
+                            }`}
+                          >
+                            {displayAns}
+                          </span>
+                        </div>
+
+                        {q.questionType === 'TEXT' ? (
+                          <p className="text-[11px] text-slate-400">
+                            Expected:{' '}
+                            <span className="text-emerald-300">
+                              {q.expectedTextAnswer?.trim() || 'Manual Review'}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-400">
+                            Correct Option:{' '}
+                            <span className="text-emerald-300">
+                              {q.options?.[q.correctOptionIndex]}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-end gap-3 pt-2 border-t border-slate-800">
                 <div className="flex-1">
                   <label className="block text-xs text-slate-400 mb-1">Update Final Score</label>
                   <input
