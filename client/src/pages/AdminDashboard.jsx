@@ -151,18 +151,26 @@ export default function AdminDashboard() {
 
   const openEditTab = () => {
     if (!selectedExam) return;
-    const toLocalISO = (dateStr) => {
-      const d = new Date(dateStr);
-      const offsetMs = d.getTimezoneOffset() * 60000;
-      return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
+    const toISTLocalValue = (dateStr) => {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(new Date(dateStr));
+      const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      return `${value.year}-${value.month}-${value.day}T${value.hour}:${value.minute}`;
     };
 
     setTitle(selectedExam.title);
     setDescription(selectedExam.description || '');
     setDurationMinutes(selectedExam.durationMinutes);
     setMaxWarnings(selectedExam.maxWarnings);
-    setScheduledStartTime(toLocalISO(selectedExam.scheduledStartTime));
-    setScheduledEndTime(toLocalISO(selectedExam.scheduledEndTime));
+    setScheduledStartTime(toISTLocalValue(selectedExam.scheduledStartTime));
+    setScheduledEndTime(toISTLocalValue(selectedExam.scheduledEndTime));
     setRequireWebcam(selectedExam.requireWebcam);
     setEnableQuestionTimer(Boolean(selectedExam.enableQuestionTimer));
     setAssignedStudents(
@@ -790,9 +798,11 @@ export default function AdminDashboard() {
 
     try {
       setSavingExam(true);
-      // Convert browser local time (IST) to exact UTC ISO string so Render server never shifts hours
-      const startISO = new Date(scheduledStartTime).toISOString();
-      const endISO = new Date(scheduledEndTime).toISOString();
+      // datetime-local values are entered in IST. Store the exact wall clock
+      // with an explicit IST offset instead of relying on browser timezone.
+      const toISTISOString = (localValue) => new Date(`${localValue}:00+05:30`).toISOString();
+      const startISO = toISTISOString(scheduledStartTime);
+      const endISO = toISTISOString(scheduledEndTime);
 
       const payload = {
         title,
