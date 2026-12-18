@@ -421,6 +421,25 @@ export default function StudentExam() {
       : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
+  const formatISTDateTime = (date) =>
+    new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(date));
+
+  const formatISTTime = (date) =>
+    new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(date));
+
   if (examResult) {
     const isDisqualified = examResult.status === 'DISQUALIFIED';
     return (
@@ -730,7 +749,7 @@ export default function StudentExam() {
                   <div>
                     <h3 className="font-semibold">{result.examTitle}</h3>
                     <p className="mt-1 text-xs text-slate-400">
-                      Published · {result.submittedAt ? new Date(result.submittedAt).toLocaleString() : 'Recently'}
+                      Published · {result.submittedAt ? formatISTDateTime(result.submittedAt) : 'Recently'}
                     </p>
                   </div>
                   <div className="shrink-0 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-center">
@@ -799,8 +818,8 @@ export default function StudentExam() {
                     <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-400 mt-4">
                       <span className="flex items-center gap-1">
                         <CalendarClock size={14} />
-                        Window: {new Date(exam.scheduledStartTime).toLocaleString()} –{' '}
-                        {new Date(exam.scheduledEndTime).toLocaleTimeString()}
+                        Window: {formatISTDateTime(exam.scheduledStartTime)} –{' '}
+                        {formatISTTime(exam.scheduledEndTime)}
                       </span>
                       <span>Duration: {exam.durationMinutes} mins</span>
                     </div>
