@@ -56,7 +56,11 @@ export default function StudentExam() {
     try {
       const { data } = await api.get('/exams/active');
       setAvailableExams(data);
+    } catch (err) {
+      console.error(err);
+    }
 
+    try {
       const resultResponse = await api.get('/exams/results');
       setPublishedResults(resultResponse.data);
     } catch (err) {
@@ -760,6 +764,8 @@ export default function StudentExam() {
               const startMs = new Date(exam.scheduledStartTime).getTime();
               const endMs = new Date(exam.scheduledEndTime).getTime();
               const isLive = nowTime >= startMs && nowTime <= endMs;
+              const isUpcoming = nowTime < startMs;
+              const isEnded = nowTime > endMs;
               const secsUntilStart = Math.max(0, Math.floor((startMs - nowTime) / 1000));
 
               return (
@@ -774,10 +780,12 @@ export default function StudentExam() {
                         className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
                           isLive
                             ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-amber-500/20 text-amber-400'
+                            : isEnded
+                              ? 'bg-red-500/20 text-red-400'
+                              : 'bg-amber-500/20 text-amber-400'
                         }`}
                       >
-                        {isLive ? 'LIVE NOW' : 'SCHEDULED'}
+                        {isLive ? 'LIVE NOW' : isEnded ? 'WINDOW CLOSED' : 'SCHEDULED'}
                       </span>
                       {exam.enableQuestionTimer && (
                         <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-indigo-500/20 text-indigo-300">
@@ -805,11 +813,15 @@ export default function StudentExam() {
                     >
                       Start Proctored Exam
                     </button>
-                  ) : (
+                  ) : isUpcoming ? (
                     <div className="bg-slate-950/70 border border-slate-800 px-4 py-3 rounded-xl text-xs text-amber-300 font-mono">
                       Unlocks in: {formatTime(secsUntilStart)}
                     </div>
-                  )}
+                  ) : isEnded ? (
+                    <div className="bg-slate-950/70 border border-slate-800 px-4 py-3 rounded-xl text-xs text-red-300">
+                      Exam window closed
+                    </div>
+                  ) : null}
                 </div>
               );
             })

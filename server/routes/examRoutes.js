@@ -217,7 +217,6 @@ router.get('/active', protect, async (req, res) => {
     const now = new Date();
     const exams = await Exam.find({
       isPublished: true,
-      scheduledEndTime: { $gt: now },
       $or: [
         { assignedStudents: req.user._id },
         { assignedStudents: { $exists: false } },
