@@ -16,6 +16,14 @@ const shuffleArray = (array) => {
   return arr;
 };
 
+// Helper: Format Date strictly in IST
+const formatIST = (date) =>
+  new Date(date).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }) + ' IST';
+
 // ==========================================
 // ADMIN ROUTES
 // ==========================================
@@ -211,18 +219,24 @@ router.patch('/submissions/:submissionId/score', protect, adminOnly, async (req,
 // STUDENT ROUTES (STRICT TIME & ACCESS GATED)
 // ==========================================
 
-// 8. Get Upcoming & Live Exams ONLY for Assigned Students
+// 8. Get Upcoming & Live Exams (Admin sees all, Students see assigned exams)
 router.get('/active', protect, async (req, res) => {
   try {
     const now = new Date();
-    const exams = await Exam.find({
-      isPublished: true,
-      $or: [
-        { assignedStudents: req.user._id },
-        { assignedStudents: { $exists: false } },
-        { assignedStudents: { $size: 0 } },
-      ],
-    })
+    const isAdmin = req.user.role === 'admin';
+
+    const query = isAdmin
+      ? { isPublished: true }
+      : {
+          isPublished: true,
+          $or: [
+            { assignedStudents: req.user._id },
+            { assignedStudents: { $exists: false } },
+            { assignedStudents: { $size: 0 } },
+          ],
+        };
+
+    const exams = await Exam.find(query)
       .select('-questions')
       .sort({ scheduledStartTime: 1 });
 
@@ -236,7 +250,9 @@ router.get('/active', protect, async (req, res) => {
       return {
         ...ex.toObject(),
         windowStatus,
-        serverTime: now,
+        serverTime: now.toISOString(),
+        scheduledStartIST: formatIST(start),
+        scheduledEndIST: formatIST(end),
       };
     });
 
@@ -256,19 +272,21 @@ router.get('/results', protect, async (req, res) => {
       .populate('examId', 'title scheduledEndTime')
       .sort({ submittedAt: -1 });
 
-    res.json(results.map((submission) => ({
-      _id: submission._id,
-      examTitle: submission.examId?.title || 'Exam',
-      score: submission.score,
-      status: submission.status,
-      submittedAt: submission.submittedAt,
-    })));
+    res.json(
+      results.map((submission) => ({
+        _id: submission._id,
+        examTitle: submission.examId?.title || 'Exam',
+        score: submission.score,
+        status: submission.status,
+        submittedAt: submission.submittedAt,
+      }))
+    );
   } catch (error) {
     res.status(500).json({ message: 'Failed to load published results' });
   }
 });
 
-// 9. Start Exam (Strictly blocked before scheduledStartTime, after scheduledEndTime, or if unassigned)
+// 9. Start Exam (Admin bypass enabled, strict IST time check for students)
 router.post('/:examId/start', protect, async (req, res) => {
   try {
     const exam = await Exam.findById(req.params.examId);
@@ -276,7 +294,10 @@ router.post('/:examId/start', protect, async (req, res) => {
       return res.status(404).json({ message: 'Exam not found' });
     }
 
+    const isAdmin = req.user.role === 'admin';
+
     if (
+      !isAdmin &&
       exam.assignedStudents &&
       exam.assignedStudents.length > 0 &&
       !exam.assignedStudents.some((id) => id.toString() === req.user._id.toString())
@@ -288,12 +309,12 @@ router.post('/:examId/start', protect, async (req, res) => {
     const start = new Date(exam.scheduledStartTime);
     const end = new Date(exam.scheduledEndTime);
 
-    if (now < start) {
+    if (!isAdmin && now < start) {
       return res.status(403).json({
-        message: `Exam has not started yet. Scheduled for ${start.toLocaleString()}`,
+        message: `Exam has not started yet. Scheduled for ${formatIST(start)}`,
       });
     }
-    if (now > end) {
+    if (!isAdmin && now > end) {
       return res.status(403).json({ message: 'Exam window has already closed.' });
     }
 
@@ -302,7 +323,7 @@ router.post('/:examId/start', protect, async (req, res) => {
       studentId: req.user._id,
     });
 
-    if (submission && submission.status !== 'IN_PROGRESS') {
+    if (!isAdmin && submission && submission.status !== 'IN_PROGRESS') {
       return res.status(403).json({
         message: `You cannot re-enter. Status: ${submission.status}`,
       });
@@ -316,10 +337,14 @@ router.post('/:examId/start', protect, async (req, res) => {
       });
     }
 
-    const elapsedSeconds = Math.floor((now.getTime() - new Date(submission.startedAt).getTime()) / 1000);
+    const elapsedSeconds = Math.floor(
+      (now.getTime() - new Date(submission.startedAt).getTime()) / 1000
+    );
     const durationRemaining = exam.durationMinutes * 60 - elapsedSeconds;
     const windowRemaining = Math.floor((end.getTime() - now.getTime()) / 1000);
-    const remainingSeconds = Math.max(0, Math.min(durationRemaining, windowRemaining));
+    const remainingSeconds = isAdmin
+      ? exam.durationMinutes * 60
+      : Math.max(0, Math.min(durationRemaining, windowRemaining));
 
     const sanitizedQuestions = shuffleArray(exam.questions).map((q) => ({
       _id: q._id,
@@ -337,6 +362,7 @@ router.post('/:examId/start', protect, async (req, res) => {
       requireWebcam: exam.requireWebcam,
       enableQuestionTimer: Boolean(exam.enableQuestionTimer),
       remainingSeconds,
+      serverTime: now.toISOString(),
       submission,
       questions: sanitizedQuestions,
     });
