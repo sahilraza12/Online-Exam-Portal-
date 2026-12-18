@@ -51,10 +51,15 @@ export default function StudentExam() {
   const audioCtxRef = useRef(null);
   const rafRef = useRef(null);
   const submittingRef = useRef(false);
+  const serverOffsetRef = useRef(0);
 
   const fetchExams = useCallback(async () => {
     try {
       const { data } = await api.get('/exams/active');
+      if (data?.[0]?.serverTime) {
+        serverOffsetRef.current = new Date(data[0].serverTime).getTime() - Date.now();
+        setNowTime(Date.now() + serverOffsetRef.current);
+      }
       setAvailableExams(data);
     } catch (err) {
       console.error(err);
@@ -70,7 +75,10 @@ export default function StudentExam() {
 
   useEffect(() => {
     fetchExams();
-    const clock = setInterval(() => setNowTime(Date.now()), 1000);
+    const clock = setInterval(
+      () => setNowTime(Date.now() + serverOffsetRef.current),
+      1000
+    );
     const refreshExams = setInterval(fetchExams, 30000);
     return () => {
       clearInterval(clock);
@@ -350,7 +358,14 @@ export default function StudentExam() {
     }, 1000);
 
     return () => clearInterval(qTimer);
-  }, [activeExam, enableQuestionTimer, questionSecondsLeft, currentIdx, questions.length, handleSubmitExam]);
+  }, [
+    activeExam,
+    enableQuestionTimer,
+    questionSecondsLeft,
+    currentIdx,
+    questions.length,
+    handleSubmitExam,
+  ]);
 
   useEffect(() => {
     if (!activeExam || !streamRef.current) return;
@@ -455,11 +470,10 @@ export default function StudentExam() {
             {isDisqualified ? 'Exam Disqualified' : 'Exam Submitted'}
           </h2>
           <p className="text-slate-400 text-sm mb-4">
-            {examResult.message || (
-              isDisqualified
+            {examResult.message ||
+              (isDisqualified
                 ? 'You have been removed from this examination.'
-                : 'Your exam was submitted successfully. The result will be available from the administrator.'
-            )}
+                : 'Your exam was submitted successfully. The result will be available from the administrator.')}
           </p>
           <button
             onClick={() => {
@@ -921,7 +935,7 @@ export default function StudentExam() {
                       <p className="text-xs text-slate-400">
                         {micPassed
                           ? 'Audio input verified'
-                          : 'Speak &quot;Hello&quot; aloud to verify your mic'}
+                          : 'Speak "Hello" aloud to verify your mic'}
                       </p>
                     </div>
                   </div>
