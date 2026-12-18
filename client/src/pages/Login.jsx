@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
-  ShieldCheck,
   Lock,
   Mail,
   Eye,
@@ -48,28 +47,24 @@ export default function Login() {
 
   return (
     <div className="login-screen min-h-screen w-full text-slate-100 flex items-center justify-center p-4 sm:p-8 relative">
-      {/* Ambient Background Glows */}
       <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-indigo-600/20 blur-[120px]" />
       <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-violet-600/20 blur-[120px]" />
 
-      {/* Top Right Theme Toggle */}
       <div className="fixed top-5 right-5 z-30">
         <ThemeToggle />
       </div>
 
-      {/* Main Floating Split Modal Container */}
       <div className="login-layout relative z-10 w-full max-w-[1040px] rounded-[32px] border border-white/10 bg-[#11141d]/90 backdrop-blur-2xl shadow-[0_30px_90px_rgba(0,0,0,0.65)] p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        
-        {/* LEFT COLUMN: Clean Minimal Form */}
         <div className="login-form-panel lg:col-span-6 flex flex-col justify-between px-5 py-7 sm:px-10 sm:py-10">
-          {/* Top Brand Pill */}
           <div className="flex items-center justify-between">
             <div className="inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5">
-              <div className="grid h-6 w-6 place-items-center rounded-full bg-indigo-500 text-white shadow-sm">
-                <ShieldCheck size={14} />
-              </div>
+              <img
+                src="/ieclogonew-1.jpeg"
+                alt="IEC University"
+                className="h-8 w-auto rounded-md object-contain"
+              />
               <span className="text-xs font-semibold tracking-wide text-slate-200">
-                ProctorGuard
+                IEC UNIVERSITY
               </span>
             </div>
 
@@ -79,10 +74,9 @@ export default function Login() {
             </span>
           </div>
 
-          {/* Form Header & Inputs */}
           <div className="my-8 sm:my-10">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              Sign in to Exam Portal
+              Sign in to IEC UNIVERSITY Exam Portal
             </h1>
             <p className="mt-2 text-sm text-slate-400 leading-relaxed">
               Enter the registered Email ID and Password / Roll No sent to your inbox by the Exam Admin.
@@ -170,7 +164,6 @@ export default function Login() {
             </form>
           </div>
 
-          {/* Bottom Security Note */}
           <div className="pt-4 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-500">
             <span className="flex items-center gap-1.5">
               <Lock size={12} className="text-indigo-400" />
@@ -180,9 +173,14 @@ export default function Login() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Atmospheric Visual Showcase Panel */}
         <div className="login-showcase lg:col-span-6 relative rounded-[24px] overflow-hidden bg-gradient-to-br from-indigo-600 via-violet-700 to-[#14162b] p-7 sm:p-9 flex flex-col justify-between min-h-[380px] lg:min-h-[540px]">
-          {/* Decorative Mesh Circles */}
+          <img
+            src="/ai-generated-focused-student-amidst-exam-free-photo.jpg"
+            alt="Focused student in an examination hall"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-slate-950/15 via-slate-950/35 to-slate-950/90" />
+          <div className="absolute inset-0 bg-gradient-to-br from-indigo-950/45 via-transparent to-violet-950/30" />
           <div className="pointer-events-none absolute -top-20 -right-20 h-72 w-72 rounded-full bg-fuchsia-400/25 blur-3xl" />
           <div className="pointer-events-none absolute bottom-0 left-0 h-64 w-64 rounded-full bg-sky-400/20 blur-3xl" />
           <div
@@ -194,7 +192,6 @@ export default function Login() {
             }}
           />
 
-          {/* Top Floating Glass Badge */}
           <div className="relative z-10 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/20 px-3.5 py-1.5 text-xs font-medium text-white">
               <Sparkles size={13} /> AI-Monitored Assessment
@@ -204,7 +201,6 @@ export default function Login() {
             </span>
           </div>
 
-          {/* Center Floating Glass Preview Card (Dribbble Layered Modal Look) */}
           <div className="relative z-10 my-6 space-y-3">
             <div className="rounded-2xl bg-white/12 backdrop-blur-xl border border-white/20 p-4 shadow-xl">
               <div className="flex items-center justify-between">
@@ -238,15 +234,14 @@ export default function Login() {
             </div>
           </div>
 
-          {/* Bottom Editorial Headline */}
           <div className="relative z-10">
             <h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight tracking-tight">
-              Focused exams.
+              Thrive during exams.
               <br />
-              Fair outcomes.
+              Achieve beyond limits.
             </h2>
             <p className="mt-2 text-xs sm:text-sm text-indigo-100/85 max-w-sm leading-relaxed">
-              Your schedule, live proctoring status, and exam progress—all unified in one distraction-free workspace.
+              Build confidence, stay focused, and give every assessment your strongest effort with one secure exam workspace.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-white/90">
               <span className="inline-flex items-center gap-1.5">
@@ -258,7 +253,6 @@ export default function Login() {
             </div>
           </div>
         </div>
-
       </div>
     </div>
   );

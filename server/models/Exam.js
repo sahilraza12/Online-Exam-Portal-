@@ -7,9 +7,9 @@ const questionSchema = new mongoose.Schema({
     default: 'MCQ',
   },
   questionText: { type: String, required: true },
-  options: [{ type: String }], // Sirf MCQ ke liye
-  correctOptionIndex: { type: Number, default: 0 }, // MCQ ke liye
-  expectedTextAnswer: { type: String, default: '' }, // TEXT question ke auto-evaluation ke liye (optional)
+  options: [{ type: String }], // MCQ only
+  correctOptionIndex: { type: Number, default: 0 }, // MCQ only
+  expectedTextAnswer: { type: String, default: '' }, // Optional expected answer for TEXT question auto-evaluation
   marks: { type: Number, default: 1 },
   negativeMarks: { type: Number, default: 0 },
   timeLimitSeconds: { type: Number, default: 0 }, // Optional per-question timer (0 = disabled)

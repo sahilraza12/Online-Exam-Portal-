@@ -76,7 +76,7 @@ async function runLoadTest() {
   let totalFailed = 0;
   let sampleError = null;
 
-  // 50-50 ke 4 waves mein chalayein taaki OS socket queue overflow na ho
+  // Run four batches of 50 students to prevent the OS socket queue from overflowing
   const batchSize = 50;
   for (let batchStart = 1; batchStart <= 200; batchStart += batchSize) {
     const tasks = [];

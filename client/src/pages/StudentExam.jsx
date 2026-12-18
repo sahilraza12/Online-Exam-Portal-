@@ -671,11 +671,13 @@ export default function StudentExam() {
       <div className="max-w-6xl mx-auto">
         <header className="portal-header student-header -mx-4 -mt-4 mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4 sm:-mx-6 sm:-mt-6 sm:px-7 lg:-mx-8 lg:-mt-8 lg:px-9">
           <div className="flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-2xl border border-indigo-400/20 bg-indigo-400/10 font-bold text-indigo-300">
-              {user?.name?.charAt(0)?.toUpperCase() || 'S'}
-            </div>
+            <img
+              src="/ieclogonew-1.jpeg"
+              alt="IEC University"
+              className="h-12 w-auto rounded-xl border border-white/10 bg-white p-1 object-contain"
+            />
             <div>
-              <p className="text-sm font-semibold">ProctorGuard</p>
+              <p className="text-sm font-semibold">IEC UNIVERSITY</p>
               <p className="text-xs text-slate-400">Student portal</p>
             </div>
           </div>

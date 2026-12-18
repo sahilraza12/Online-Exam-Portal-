@@ -14,7 +14,6 @@ import {
   Edit3,
   Eye,
   X,
-  ShieldCheck,
   Activity,
   ClipboardList,
   Mail,
@@ -24,7 +23,12 @@ import {
   Square,
   Clock,
 } from 'lucide-react';
+import mammoth from 'mammoth/mammoth.browser';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import ThemeToggle from '../components/ThemeToggle';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
@@ -38,6 +42,9 @@ export default function AdminDashboard() {
   const [studentListSearch, setStudentListSearch] = useState('');
   const [assignSearch, setAssignSearch] = useState('');
   const [bulkStatus, setBulkStatus] = useState('');
+  const [documentImportStatus, setDocumentImportStatus] = useState('');
+  const [questionDocumentFile, setQuestionDocumentFile] = useState(null);
+  const [answerDocumentFile, setAnswerDocumentFile] = useState(null);
   const [sendingMail, setSendingMail] = useState(false);
   const [savingExam, setSavingExam] = useState(false);
 
@@ -164,6 +171,9 @@ export default function AdminDashboard() {
         : []
     );
     setAssignSearch('');
+    setDocumentImportStatus('');
+    setQuestionDocumentFile(null);
+    setAnswerDocumentFile(null);
     setQuestions(
       selectedExam.questions.length > 0
         ? selectedExam.questions.map((q) => ({
@@ -203,6 +213,9 @@ export default function AdminDashboard() {
     setEnableQuestionTimer(false);
     setAssignedStudents([]);
     setAssignSearch('');
+    setDocumentImportStatus('');
+    setQuestionDocumentFile(null);
+    setAnswerDocumentFile(null);
     setQuestions([
       {
         questionType: 'MCQ',
@@ -313,7 +326,7 @@ export default function AdminDashboard() {
     if (!file) return;
 
     if (!file.name.toLowerCase().endsWith('.csv')) {
-      alert('Please upload a .csv file (Excel mein Save As > CSV Comma Delimited choose karein).');
+      alert('Please upload a CSV file. In Excel, use Save As and select CSV (Comma delimited).');
       e.target.value = '';
       return;
     }
@@ -392,9 +405,9 @@ export default function AdminDashboard() {
         setQuestions((prev) =>
           prev.length === 1 && prev[0].questionText === '' ? parsed : [...prev, ...parsed]
         );
-        alert(`${parsed.length} questions imported! Neeche Save/Publish button dabayein.`);
+        alert(`${parsed.length} questions imported. Use the Save/Publish button below.`);
       } else {
-        alert('CSV parse nahi ho paya. Sample CSV download karke format check karein.');
+        alert('The CSV could not be parsed. Download the sample CSV and verify the format.');
       }
 
       e.target.value = '';
@@ -411,6 +424,309 @@ export default function AdminDashboard() {
     link.href = 'data:text/csv;charset=utf-8,' + encodeURI(sample);
     link.download = 'sample_mixed_questions.csv';
     link.click();
+  };
+
+  const extractPdfText = async (file) => {
+    const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const lineMap = new Map();
+      content.items.forEach((item) => {
+        if (!item.str?.trim()) return;
+        const y = Math.round((item.transform?.[5] || 0) / 2) * 2;
+        if (!lineMap.has(y)) lineMap.set(y, []);
+        lineMap.get(y).push({
+          x: item.transform?.[4] || 0,
+          text: item.str.trim(),
+        });
+      });
+      const lines = Array.from(lineMap.entries())
+        .sort((a, b) => b[0] - a[0])
+        .map(([, items]) =>
+          items.sort((a, b) => a.x - b.x).map((item) => item.text).join(' ').trim()
+        )
+        .filter(Boolean);
+      pages.push(lines.join('\n'));
+    }
+    return pages.join('\n');
+  };
+
+  const extractDocumentText = async (file) => {
+    const extension = file.name.toLowerCase();
+    if (extension.endsWith('.pdf')) return extractPdfText(file);
+    if (extension.endsWith('.docx')) {
+      const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+      return result.value;
+    }
+    throw new Error('The question file must be PDF or Word (.docx).');
+  };
+
+  const parseAnswerDocument = (text) => {
+    const answers = new Map();
+    const normalized = String(text || '')
+      .replace(/\r/g, '\n')
+      .replace(/\bPage\s+\d+\b/gi, '\n')
+      // Glued PDF table rows ko alag lines mein todo: "Answer1 A ...2 D ..."
+      .replace(
+        /([a-zA-Z.)\]])(\d{1,3})\s*([.):\-]\s*)?([A-D])\*?(?=\s|$|[.,;):\-])/g,
+        (_, prev, num, sep, opt) => `${prev}\n${num}${sep || ' '}${opt}`
+      )
+      // Same-line pairs split karo: "1. A 2. B 3. C"
+      .replace(
+        /(\s)(\d{1,3})\s*([.):\-])\s*([A-D])\*?(?=\s|$|[.,;):\-])/g,
+        (_, _space, num, sep, opt) => `\n${num}${sep} ${opt}`
+      );
+
+    const lines = normalized
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    lines.forEach((line) => {
+      // Format: "1 A Hotel Housekeeping" ya "2 D* All of the above"
+      let match = line.match(
+        /^(?:Q(?:uestion)?(?:\s*No\.?|[:.)\-])*\s*)?(\d{1,3})\s+\(?([A-D])\)?\*?(?=\s|$|[.,;):\-])(?:\s+[-–:]?\s*(.*))?$/i
+      );
+
+      // Format: "1. A" / "Q1: B" / "1) C - Text"
+      if (!match) {
+        match = line.match(
+          /^(?:Q(?:uestion)?(?:\s*No\.?|[:.)\-])*\s*)?(\d{1,3})\s*[.):\-]\s*\(?([A-D])\)?\*?(?=\s|$|[.,;):\-])(?:\s*[-–:]?\s*(.*))?$/i
+        );
+      }
+
+      if (match) {
+        const qNum = Number(match[1]);
+        if (qNum >= 1 && qNum <= 500 && !answers.has(qNum)) {
+          answers.set(qNum, {
+            letter: match[2].toUpperCase(),
+            text: (match[3] || '').trim(),
+          });
+        }
+        return;
+      }
+
+      // Direct text answer format: "1. Stack"
+      const textMatch = line.match(
+        /^(?:Q(?:uestion)?(?:\s*No\.?|[:.)\-])*\s*)?(\d{1,3})[\s.)\-:=]+(.+)$/i
+      );
+      if (textMatch) {
+        const qNum = Number(textMatch[1]);
+        if (qNum >= 1 && qNum <= 500 && !answers.has(qNum)) {
+          answers.set(qNum, {
+            letter: '',
+            text: textMatch[2].trim(),
+          });
+        }
+      }
+    });
+
+    // Fallback for compact inline keys: "A B C D"
+    if (answers.size === 0) {
+      normalized
+        .replace(/[,\n]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter((value) => /^[A-D]\*?$/i.test(value))
+        .forEach((value, index) =>
+          answers.set(index + 1, {
+            letter: value.replace('*', '').toUpperCase(),
+            text: '',
+          })
+        );
+    }
+
+    return answers;
+  };
+
+  const parseQuestionDocument = (text) => {
+    const cleanText = text.replace(/\r/g, '').trim();
+    const markerRegex =
+      /\bQ\s*[:.\-]*\s*(\d{1,3})(?:[.)\-:_]|\s)+|(?:^|\n|\s)(\d{1,3})[.)\-]\s+|(\d{1,3})[.)\-]\s+/gi;
+    const markers = [];
+    let markerMatch;
+
+    while ((markerMatch = markerRegex.exec(cleanText)) !== null) {
+      const questionNumber = Number(markerMatch[1] || markerMatch[2] || markerMatch[3]);
+      if (questionNumber < 1 || questionNumber > 500) continue;
+      if (markers.some((marker) => marker.number === questionNumber)) continue;
+      markers.push({
+        number: questionNumber,
+        start: markerMatch.index + markerMatch[0].length,
+        position: markerMatch.index,
+      });
+    }
+
+    const blocks = markers.map((marker, index) => {
+      const nextStart =
+        index + 1 < markers.length ? markers[index + 1].position : cleanText.length;
+      const blockText = cleanText.slice(marker.start, nextStart).trim();
+
+      const optionRegex = /(?:^|\s)([A-D])[.)\-]\s+/gi;
+      const optionMarkers = [];
+      let optionMatch;
+      while ((optionMatch = optionRegex.exec(blockText)) !== null) {
+        optionMarkers.push({
+          letter: optionMatch[1].toUpperCase(),
+          position: optionMatch.index,
+          start: optionMatch.index + optionMatch[0].length,
+        });
+      }
+
+      if (optionMarkers.length === 0) {
+        return {
+          number: marker.number,
+          text: blockText,
+          options: [],
+        };
+      }
+
+      const questionText = blockText.slice(0, optionMarkers[0].position).trim();
+
+      const options = optionMarkers.map((option, optionIndex) => {
+        const rawEnd =
+          optionIndex + 1 < optionMarkers.length
+            ? optionMarkers[optionIndex + 1].position
+            : blockText.length;
+        return blockText.slice(option.start, rawEnd).replace(/\s+/g, ' ').trim();
+      });
+
+      return {
+        number: marker.number,
+        text: questionText,
+        options,
+      };
+    });
+
+    return blocks
+      .filter((block) => block.text)
+      .map((block) => {
+        const options = block.options;
+        if (options.length >= 2) {
+          return {
+            questionNumber: block.number,
+            questionType: 'MCQ',
+            questionText: block.text,
+            options: [0, 1, 2, 3].map((i) => options[i] || ''),
+            correctOptionIndex: 0,
+            expectedTextAnswer: '',
+            marks: 1,
+            negativeMarks: 0,
+            timeLimitSeconds: 30,
+          };
+        }
+        return {
+          questionNumber: block.number,
+          questionType: 'TEXT',
+          questionText: block.text,
+          options: [],
+          correctOptionIndex: 0,
+          expectedTextAnswer: '',
+          marks: 2,
+          negativeMarks: 0,
+          timeLimitSeconds: 30,
+        };
+      });
+  };
+
+  const handleDocumentImport = async (questionFile, answerFile) => {
+    if (!questionFile) {
+      alert('Select a PDF or Word file for the questions.');
+      return;
+    }
+
+    try {
+      setDocumentImportStatus('Reading the question and answer documents...');
+      const questionText = await extractDocumentText(questionFile);
+      if (!questionText.trim()) {
+        throw new Error('No readable text was found in the question document.');
+      }
+
+      let answerMap = new Map();
+      if (answerFile) {
+        if (!answerFile.name.toLowerCase().endsWith('.pdf')) {
+          throw new Error('The answer file must be a PDF.');
+        }
+        answerMap = parseAnswerDocument(await extractPdfText(answerFile));
+      }
+
+      const cleanStr = (str) =>
+        String(str || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+
+      let matchedCount = 0;
+
+      const parsed = parseQuestionDocument(questionText).map((question, index) => {
+        const qNum = question.questionNumber || index + 1;
+        const answerObj = answerMap.get(qNum);
+        if (!answerObj) return question;
+
+        if (question.questionType === 'MCQ') {
+          const letterToIndex = { A: 0, B: 1, C: 2, D: 3 };
+          let correctOptionIndex =
+            answerObj.letter && letterToIndex[answerObj.letter] !== undefined
+              ? letterToIndex[answerObj.letter]
+              : -1;
+
+          const cleanTarget = cleanStr(answerObj.text);
+          if (
+            cleanTarget &&
+            (correctOptionIndex < 0 ||
+              cleanStr(question.options[correctOptionIndex]) !== cleanTarget)
+          ) {
+            let textMatchIdx = question.options.findIndex(
+              (option) => cleanStr(option) === cleanTarget
+            );
+            if (textMatchIdx === -1) {
+              textMatchIdx = question.options.findIndex((option) => {
+                const cleanOpt = cleanStr(option);
+                return (
+                  cleanOpt.length >= 3 &&
+                  (cleanTarget.includes(cleanOpt) || cleanOpt.includes(cleanTarget))
+                );
+              });
+            }
+            if (textMatchIdx !== -1) correctOptionIndex = textMatchIdx;
+          }
+
+          if (correctOptionIndex >= 0) {
+            matchedCount += 1;
+            return {
+              ...question,
+              correctOptionIndex: Number(correctOptionIndex),
+            };
+          }
+          return question;
+        }
+
+        matchedCount += 1;
+        return {
+          ...question,
+          expectedTextAnswer: answerObj.text || answerObj.letter,
+        };
+      });
+
+      if (parsed.length === 0) {
+        throw new Error('No questions were detected. Use the format: 1. Question text');
+      }
+
+      setQuestions((prev) =>
+        prev.length === 1 && prev[0].questionText === '' ? parsed : [...prev, ...parsed]
+      );
+      setDocumentImportStatus(
+        `${parsed.length} questions imported${
+          answerFile ? ` and ${matchedCount} answers matched & ticked automatically.` : '.'
+        }`
+      );
+      alert(`${parsed.length} questions imported. Use the Save/Publish button below.`);
+    } catch (error) {
+      console.error(error);
+      setDocumentImportStatus('');
+      alert(error.message || 'PDF/Word import failed.');
+    }
   };
 
   const downloadSampleStudentsCSV = () => {
@@ -637,11 +953,13 @@ export default function AdminDashboard() {
     <div className="portal-shell admin-shell">
       <header className="portal-header admin-header border-b border-slate-800 px-4 py-4 sm:px-7 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="grid h-11 w-11 place-items-center rounded-2xl border border-indigo-400/20 bg-indigo-400/10 text-indigo-300">
-            <ShieldCheck size={23} />
-          </div>
+          <img
+            src="/ieclogonew-1.jpeg"
+            alt="IEC University"
+            className="h-12 w-auto rounded-xl border border-white/10 bg-white p-1 object-contain"
+          />
           <div>
-            <h1 className="text-lg font-bold tracking-tight">ProctorGuard</h1>
+            <h1 className="text-lg font-bold tracking-tight">IEC UNIVERSITY</h1>
             <p className="text-xs text-slate-400">Admin console</p>
           </div>
         </div>
@@ -940,6 +1258,48 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.07] p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold">Questions &amp; Answers PDF / Word Import</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Select a PDF or Word (.docx) file for questions and a separate PDF for answers.
+                  Format: 1. Question, A. Option, B. Option...
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-lg text-xs font-medium cursor-pointer">
+                  <Upload size={14} />
+                  {questionDocumentFile ? `Questions: ${questionDocumentFile.name}` : '1. Question PDF / Word'}
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    onChange={(event) => setQuestionDocumentFile(event.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+                <label className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-lg text-xs font-medium cursor-pointer">
+                  <Upload size={14} />
+                  {answerDocumentFile ? `Answer Key: ${answerDocumentFile.name}` : '2. Answer Key PDF'}
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    onChange={(event) => setAnswerDocumentFile(event.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleDocumentImport(questionDocumentFile, answerDocumentFile)}
+                  className="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Import Automatically
+                </button>
+              </div>
+              {documentImportStatus && (
+                <p className="text-xs text-emerald-300">{documentImportStatus}</p>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Exam Title</label>
@@ -1178,7 +1538,7 @@ export default function AdminDashboard() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {(q.options || ['', '', '', '']).map((opt, optIdx) => (
+                      {(q.options?.length ? q.options : ['', '', '', '']).map((opt, optIdx) => (
                         <div key={optIdx} className="flex items-center gap-2">
                           <input
                             type="radio"

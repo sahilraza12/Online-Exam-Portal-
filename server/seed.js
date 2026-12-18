@@ -13,7 +13,7 @@ const seedDatabase = async () => {
     });
     console.log('Connected to MongoDB for seeding...');
 
-    // Purana test data clean karein (optional)
+    // Remove existing test data (optional)
     await User.deleteMany({});
     await Exam.deleteMany({});
 

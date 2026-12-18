@@ -191,7 +191,7 @@ router.get('/:examId/submissions', protect, adminOnly, async (req, res) => {
   }
 });
 
-// 7. Manual Score Update by Admin (Descriptive/Text Answers review ke liye)
+// 7. Manual score update by admin for descriptive/text answers
 router.patch('/submissions/:submissionId/score', protect, adminOnly, async (req, res) => {
   try {
     const { score } = req.body;
@@ -324,7 +324,7 @@ router.post('/:examId/start', protect, async (req, res) => {
   }
 });
 
-// 10. Auto-Save Answers (MCQ index ya Typed Text dono support)
+// 10. Auto-save answers (supports MCQ indexes and typed text)
 router.put('/:examId/save-progress', protect, async (req, res) => {
   try {
     const { answers } = req.body;
