@@ -24,6 +24,7 @@ const submissionSchema = new mongoose.Schema(
       },
     ],
     score: { type: Number, default: 0 },
+    scorePublished: { type: Boolean, default: false },
     latestSnapshot: { type: String, default: null }, // Base64 compressed webcam image
     lastSnapshotAt: { type: Date },
   },

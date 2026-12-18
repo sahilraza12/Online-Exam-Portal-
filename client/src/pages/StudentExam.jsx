@@ -33,6 +33,7 @@ export default function StudentExam() {
   const [questionSecondsLeft, setQuestionSecondsLeft] = useState(0);
   const [maxWarnings, setMaxWarnings] = useState(3);
   const [examResult, setExamResult] = useState(null);
+  const [publishedResults, setPublishedResults] = useState([]);
 
   // Pre-Exam Camera & Mic Hardware Check State
   const [hardwareExam, setHardwareExam] = useState(null);
@@ -55,6 +56,9 @@ export default function StudentExam() {
     try {
       const { data } = await api.get('/exams/active');
       setAvailableExams(data);
+
+      const resultResponse = await api.get('/exams/results');
+      setPublishedResults(resultResponse.data);
     } catch (err) {
       console.error(err);
     }
@@ -428,14 +432,12 @@ export default function StudentExam() {
             {isDisqualified ? 'Exam Disqualified' : 'Exam Submitted'}
           </h2>
           <p className="text-slate-400 text-sm mb-4">
-            {examResult.message || `Status: ${examResult.status}`}
+            {examResult.message || (
+              isDisqualified
+                ? 'You have been removed from this examination.'
+                : 'Your exam was submitted successfully. The result will be available from the administrator.'
+            )}
           </p>
-          {examResult.score !== undefined && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 mb-6">
-              <p className="text-xs text-slate-400">Auto-Evaluated Score</p>
-              <p className="text-3xl font-bold text-indigo-400">{examResult.score}</p>
-            </div>
-          )}
           <button
             onClick={() => {
               setExamResult(null);
@@ -708,6 +710,34 @@ export default function StudentExam() {
             <p className="mt-1 text-2xl font-bold text-white">{availableExams.length}</p>
           </div>
         </section>
+
+        {publishedResults.length > 0 && (
+          <section className="mb-7">
+            <div className="mb-4">
+              <h2 className="text-lg font-semibold">Published Results</h2>
+              <p className="mt-1 text-sm text-slate-400">Results shared by your administrator</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {publishedResults.map((result) => (
+                <div
+                  key={result._id}
+                  className="rounded-2xl border border-indigo-500/20 bg-slate-900 p-5 flex items-center justify-between gap-4"
+                >
+                  <div>
+                    <h3 className="font-semibold">{result.examTitle}</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Published · {result.submittedAt ? new Date(result.submittedAt).toLocaleString() : 'Recently'}
+                    </p>
+                  </div>
+                  <div className="shrink-0 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-center">
+                    <p className="text-[10px] uppercase tracking-wide text-emerald-300">Marks</p>
+                    <p className="text-2xl font-bold text-emerald-300">{result.score}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="mb-4">
           <h2 className="text-lg font-semibold">Your exams</h2>

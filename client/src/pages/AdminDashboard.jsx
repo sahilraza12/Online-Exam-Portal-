@@ -866,7 +866,7 @@ export default function AdminDashboard() {
     if (!reviewSub) return;
     try {
       await api.patch(`/exams/submissions/${reviewSub._id}/score`, { score: manualScore });
-      alert('Score updated!');
+      alert('Marks saved and published to the student!');
       setReviewSub(null);
       fetchSubmissions(selectedExam._id);
     } catch (err) {
@@ -1962,7 +1962,7 @@ export default function AdminDashboard() {
                   onClick={handleManualScoreSave}
                   className="bg-indigo-600 hover:bg-indigo-500 px-5 py-2 rounded-lg text-sm font-semibold cursor-pointer"
                 >
-                  Save Score
+                  Save &amp; Publish Marks
                 </button>
               </div>
             </div>

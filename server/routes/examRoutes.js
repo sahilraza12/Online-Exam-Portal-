@@ -197,7 +197,7 @@ router.patch('/submissions/:submissionId/score', protect, adminOnly, async (req,
     const { score } = req.body;
     const submission = await Submission.findByIdAndUpdate(
       req.params.submissionId,
-      { score: Number(score) },
+      { score: Number(score), scorePublished: true },
       { new: true }
     );
     if (!submission) return res.status(404).json({ message: 'Submission not found' });
@@ -244,6 +244,28 @@ router.get('/active', protect, async (req, res) => {
     res.json(formatted);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching exams', error: error.message });
+  }
+});
+
+// 8A. Published Results ONLY (Unpublished marks remain hidden from students)
+router.get('/results', protect, async (req, res) => {
+  try {
+    const results = await Submission.find({
+      studentId: req.user._id,
+      scorePublished: true,
+    })
+      .populate('examId', 'title scheduledEndTime')
+      .sort({ submittedAt: -1 });
+
+    res.json(results.map((submission) => ({
+      _id: submission._id,
+      examTitle: submission.examId?.title || 'Exam',
+      score: submission.score,
+      status: submission.status,
+      submittedAt: submission.submittedAt,
+    })));
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to load published results' });
   }
 });
 
@@ -428,7 +450,6 @@ router.post('/:examId/submit', protect, async (req, res) => {
 
     res.json({
       message: 'Exam submitted successfully',
-      score: submission.score,
       status: submission.status,
     });
   } catch (error) {
