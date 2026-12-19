@@ -30,6 +30,29 @@ import ThemeToggle from '../components/ThemeToggle';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
+const splitLocalDateTime = (value) => {
+  if (!value) return { date: '', hour: '', minute: '', period: 'AM' };
+
+  const [date = '', time = ''] = value.split('T');
+  const [hour24 = '0', minute = '00'] = time.split(':');
+  const hourNumber = Number(hour24);
+
+  return {
+    date,
+    hour: String(hourNumber % 12 || 12),
+    minute,
+    period: hourNumber >= 12 ? 'PM' : 'AM',
+  };
+};
+
+const combineLocalDateTime = (date, hour, minute, period) => {
+  if (!date || !hour || minute === '') return '';
+
+  const hourNumber = Number(hour);
+  const hour24 = period === 'PM' ? (hourNumber % 12) + 12 : hourNumber % 12;
+  return `${date}T${String(hour24).padStart(2, '0')}:${minute}`;
+};
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
   const [exams, setExams] = useState([]);
@@ -958,6 +981,8 @@ export default function AdminDashboard() {
   });
 
   const activeCandidates = submissions.filter((sub) => sub.status === 'IN_PROGRESS').length;
+  const startDateTimeParts = splitLocalDateTime(scheduledStartTime);
+  const endDateTimeParts = splitLocalDateTime(scheduledEndTime);
 
   return (
     <div className="portal-shell admin-shell">
@@ -1323,23 +1348,137 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Start Date & Time (Local Time)</label>
-                <input
-                  type="datetime-local"
-                  required
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                  value={scheduledStartTime}
-                  onChange={(e) => setScheduledStartTime(e.target.value)}
-                />
+                <div className="grid grid-cols-[1fr_64px_64px_68px] gap-2">
+                  <input
+                    type="date"
+                    required
+                    aria-label="Start date"
+                    className="min-w-0 w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                    value={startDateTimeParts.date}
+                    onChange={(e) => setScheduledStartTime(combineLocalDateTime(
+                      e.target.value,
+                      startDateTimeParts.hour || '12',
+                      startDateTimeParts.minute || '00',
+                      startDateTimeParts.period
+                    ))}
+                  />
+                  <select
+                    required
+                    aria-label="Start hour"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={startDateTimeParts.hour}
+                    onChange={(e) => setScheduledStartTime(combineLocalDateTime(
+                      startDateTimeParts.date,
+                      e.target.value,
+                      startDateTimeParts.minute,
+                      startDateTimeParts.period
+                    ))}
+                  >
+                    <option value="" disabled>HH</option>
+                    {Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0')).map((hour) => (
+                      <option key={hour} value={String(Number(hour))}>{hour}</option>
+                    ))}
+                  </select>
+                  <select
+                    required
+                    aria-label="Start minute"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={startDateTimeParts.minute}
+                    onChange={(e) => setScheduledStartTime(combineLocalDateTime(
+                      startDateTimeParts.date,
+                      startDateTimeParts.hour || '12',
+                      e.target.value,
+                      startDateTimeParts.period
+                    ))}
+                  >
+                    <option value="" disabled>MM</option>
+                    {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0')).map((minute) => (
+                      <option key={minute} value={minute}>{minute}</option>
+                    ))}
+                  </select>
+                  <select
+                    required
+                    aria-label="Start AM or PM"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={startDateTimeParts.period}
+                    onChange={(e) => setScheduledStartTime(combineLocalDateTime(
+                      startDateTimeParts.date,
+                      startDateTimeParts.hour || '12',
+                      startDateTimeParts.minute,
+                      e.target.value
+                    ))}
+                  >
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-xs text-slate-400 mb-1">End Date & Time (Local Time)</label>
-                <input
-                  type="datetime-local"
-                  required
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                  value={scheduledEndTime}
-                  onChange={(e) => setScheduledEndTime(e.target.value)}
-                />
+                <div className="grid grid-cols-[1fr_64px_64px_68px] gap-2">
+                  <input
+                    type="date"
+                    required
+                    aria-label="End date"
+                    className="min-w-0 w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
+                    value={endDateTimeParts.date}
+                    onChange={(e) => setScheduledEndTime(combineLocalDateTime(
+                      e.target.value,
+                      endDateTimeParts.hour || '12',
+                      endDateTimeParts.minute || '00',
+                      endDateTimeParts.period
+                    ))}
+                  />
+                  <select
+                    required
+                    aria-label="End hour"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={endDateTimeParts.hour}
+                    onChange={(e) => setScheduledEndTime(combineLocalDateTime(
+                      endDateTimeParts.date,
+                      e.target.value,
+                      endDateTimeParts.minute,
+                      endDateTimeParts.period
+                    ))}
+                  >
+                    <option value="" disabled>HH</option>
+                    {Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0')).map((hour) => (
+                      <option key={hour} value={String(Number(hour))}>{hour}</option>
+                    ))}
+                  </select>
+                  <select
+                    required
+                    aria-label="End minute"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={endDateTimeParts.minute}
+                    onChange={(e) => setScheduledEndTime(combineLocalDateTime(
+                      endDateTimeParts.date,
+                      endDateTimeParts.hour || '12',
+                      e.target.value,
+                      endDateTimeParts.period
+                    ))}
+                  >
+                    <option value="" disabled>MM</option>
+                    {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0')).map((minute) => (
+                      <option key={minute} value={minute}>{minute}</option>
+                    ))}
+                  </select>
+                  <select
+                    required
+                    aria-label="End AM or PM"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-sm"
+                    value={endDateTimeParts.period}
+                    onChange={(e) => setScheduledEndTime(combineLocalDateTime(
+                      endDateTimeParts.date,
+                      endDateTimeParts.hour || '12',
+                      endDateTimeParts.minute,
+                      e.target.value
+                    ))}
+                  >
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                  </select>
+                </div>
               </div>
             </div>
 
